@@ -1,4 +1,3 @@
-import fcntl
 import json
 import os
 import re
@@ -8,12 +7,12 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import files
+from . import files, system
 from .ax import UI, borrowed_clipboard, names
 from .markdown import from_html
 from .errors import Busy, Declined, DeskError, HistoryOff, Incomplete, Locked, NeedsInput, NeedWindow, NoChoice, NoSpare, NothingPending, NotReady, NotRunning, Refused, Stuck, Timeout, Unavailable, UsageError, T, sep
 
-STATE = Path.home() / "Library/Application Support/gemcue"
+STATE = system.DATA
 SLOTS = 3
 TIRED = 20
 LOOK = 20
@@ -73,17 +72,13 @@ def lock(timeout=None):
     STATE.chmod(0o700)
     with open(STATE / "lock", "w") as f:
         if timeout is None:
-            fcntl.flock(f, fcntl.LOCK_EX)
+            system.lock_file(f)
         else:
             end = time.monotonic() + timeout
-            while True:
-                try:
-                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except BlockingIOError:
-                    if time.monotonic() >= end:
-                        raise Busy(T("畫面被別件占著", "Another job is using the screen", "別のジョブが画面を使用中です"))
-                    time.sleep(0.2)
+            while not system.lock_file(f, wait=False):
+                if time.monotonic() >= end:
+                    raise Busy(T("畫面被別件占著", "Another job is using the screen", "別のジョブが画面を使用中です"))
+                time.sleep(0.2)
         yield
 
 
@@ -896,7 +891,7 @@ def _make_slots(ui, todo, guard, log, done, away=False):
         attach(ui, stage)
         guard()
         try:
-            submit(ui, HELLO.format(name=name), at_desk=True, track={"log": log, "consent_wait": 0 if away else CONSENT_WAIT})
+            submit(ui, HELLO.format(name=name), at_desk=True, track={"log": log, "notice_wait": 0 if away else NOTICE_WAIT})
         except Declined:
             _save("setup.json", {"text_only": True})
             raise
@@ -994,8 +989,8 @@ def submit(ui: UI, prompt: str, at_desk=False, track=None):
     if _sent(ui, ta, prompt, wait=5, log=log, waited=waited):
         _mark_draft(None)
         return
-    if _consent(ui):
-        return _wait_consent(ui, ta, prompt, log, track.get("consent_wait", CONSENT_WAIT))
+    if _task_notice(ui):
+        return _wait_notice(ui, ta, prompt, log, track.get("notice_wait", NOTICE_WAIT))
     if waited:
         ui.set(_textarea(ui) or ta, "AXValue", "")
         _mark_draft(None)
@@ -1007,22 +1002,22 @@ def submit(ui: UI, prompt: str, at_desk=False, track=None):
                       "送信ボタンを押しましたが、入力欄に内容が残っており、Gemini も作業を始めていません。二重送信を避けるため、もう一度は押していません。ユーザーに Gemini の入力欄を確認し、送信するか消去してもらってから、もう一度実行してください"))
 
 
-CONSENT_WAIT = 600
+NOTICE_WAIT = 600
 
 
-def _consent(ui: UI):
+def _task_notice(ui: UI):
     titles = names("CONVERGENCE_ONBOARDING_FEATURES_TITLE", "COWORK_ONBOARDING_TITLE")
     return bool(titles and ui.all(lambda e: ui.label(e) in titles))
 
 
-def _wait_consent(ui: UI, ta, prompt, log, limit):
+def _wait_notice(ui: UI, ta, prompt, log, limit):
     say = log or (lambda m: None)
     say(T("Gemini 上有 Google 的說明，請看過後決定是否繼續", "Read Google's notice in Gemini and decide whether to continue", "Gemini で Google の説明を読み、続けるかどうかを決めてください"))
     t0 = time.monotonic()
     while True:
         try:
             ui.fresh()
-            if not _consent(ui):
+            if not _task_notice(ui):
                 break
         except Locked:
             _until_unlocked(log, T("螢幕鎖定中，解鎖後再看", "The screen is locked; will check again after unlocking", "画面がロックされています。解除後に確認します"))
@@ -1112,14 +1107,7 @@ def jobs():
     return sorted((j for j in out if j), key=lambda j: -j["started"])
 
 
-def _alive(pid):
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
+_alive = system.alive
 
 
 def _stash(jid):
@@ -1756,21 +1744,7 @@ def run(*args, **kw):
         _awake(False)
 
 
-_caffeinate = []
-
-
-def _awake(on):
-    import subprocess
-    if not on:
-        while _caffeinate:
-            p = _caffeinate.pop()
-            p.terminate()
-            p.wait()
-    elif not _caffeinate:
-        try:
-            _caffeinate.append(subprocess.Popen(["/usr/bin/caffeinate", "-i", "-w", str(os.getpid())], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
-        except OSError:
-            pass
+_awake = system.awake
 
 
 GEN_REF = "watermarked_img_"

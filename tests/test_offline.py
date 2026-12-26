@@ -1107,7 +1107,7 @@ class HereOnly(unittest.TestCase):
                 core.find_job(pending=True)
 
 
-class Consent(unittest.TestCase):
+class TaskNotice(unittest.TestCase):
     def run_submit(self, after, pages=2, **more):
         ui, box, left = mock.MagicMock(), {"v": ""}, [pages]
         ui.active.return_value = True
@@ -1121,7 +1121,7 @@ class Consent(unittest.TestCase):
                 box["v"] = ""
             return left[0] >= 0
         said = []
-        with mock.patch.object(core, "_consent", consent), mock.patch.object(core, "_textarea", lambda _: mock.sentinel.ta), mock.patch.object(core, "media", return_value={}), \
+        with mock.patch.object(core, "_task_notice", consent), mock.patch.object(core, "_textarea", lambda _: mock.sentinel.ta), mock.patch.object(core, "media", return_value={}), \
              mock.patch.object(core, "_mark_draft") as mark, mock.patch.object(core.time, "sleep"), mock.patch.object(ax, "screen_locked", return_value=False), \
              mock.patch.object(core.time, "monotonic", side_effect=itertools.count(0, 1).__next__):
             try:
@@ -1150,7 +1150,7 @@ class Consent(unittest.TestCase):
         mark.assert_called_once_with("hi")
 
     def test_nobody_there_reports_at_once(self):
-        err, _, _, _, _ = self.run_submit("hi", pages=3, consent_wait=0)
+        err, _, _, _, _ = self.run_submit("hi", pages=3, notice_wait=0)
         self.assertIsInstance(err, NotReady)
 
     def test_found_by_geminis_own_text(self):
@@ -1158,9 +1158,39 @@ class Consent(unittest.TestCase):
         ui.label.side_effect = lambda e: e
         ui.all.side_effect = lambda pred: [e for e in ("新對話", "Hand off tasks to Gemini") if pred(e)]
         with mock.patch.object(core, "names", return_value={"將任務交給 Gemini", "Hand off tasks to Gemini"}):
-            self.assertTrue(core._consent(ui))
+            self.assertTrue(core._task_notice(ui))
         with mock.patch.object(core, "names", return_value=set()):
-            self.assertFalse(core._consent(ui))
+            self.assertFalse(core._task_notice(ui))
+
+
+class FolderAccess(unittest.TestCase):
+    def attach(self, path):
+        stage, pressed = Path("/Users/me/Gemcue/slot-1"), []
+        ui = mock.MagicMock()
+        ui.by_id.side_effect = lambda i: "ALLOW" if i == "action-button-1" and not pressed else None
+        ui.label.side_effect = lambda e: "允許" if e == "ALLOW" else ""
+        ui.texts.return_value = [f"要允許 Gemini 存取 {path} 嗎？"]
+        ui.button.side_effect = lambda n: "CHIP" if pressed and stage.name in n else None
+        ui.wait.side_effect = lambda fn, *a, **k: fn()
+        ui.press.side_effect = lambda e, *a, **k: pressed.append(e)
+        with mock.patch.object(core, "names", lambda *k: {"允許"} if "CONNECTED_FOLDERS_ALLOW_BUTTON" in k else {"移除"}), mock.patch.object(core.time, "sleep"):
+            core.attach(ui, stage)
+        return pressed
+
+    def test_allow_is_pressed_for_our_folder(self):
+        self.assertEqual(self.attach("/Users/me/Gemcue/slot-1"), ["ALLOW"])
+
+    def test_other_folder_is_not_allowed(self):
+        with self.assertRaises(DeskError):
+            self.attach("/Users/me/Documents")
+
+    def test_no_name_is_defined_twice(self):
+        import ast
+        for f in sorted(Path(core.__file__).parent.rglob("*.py")):
+            for scope in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+                if isinstance(scope, (ast.Module, ast.ClassDef)):
+                    names = [n.name for n in scope.body if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and not n.decorator_list]
+                    self.assertEqual(sorted(names), sorted(set(names)), f"{f.name} {getattr(scope, 'name', '')}")
 
 
 class HistoryOff(unittest.TestCase):

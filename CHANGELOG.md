@@ -2,6 +2,12 @@
 
 All notable changes to gemcue are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.2]
+
+### Fixed
+
+- First setup in 0.1.1 did not recognize Gemini's request to allow the `~/Gemcue` folder and stopped there. It is recognized again.
+
 ## [0.1.1]
 
 ### Added

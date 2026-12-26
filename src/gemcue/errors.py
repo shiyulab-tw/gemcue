@@ -1,10 +1,11 @@
 import json
 import os
 from functools import lru_cache
-from pathlib import Path
+
+from . import system
 
 LANGS = ("zh", "en", "ja")
-CONFIG = Path.home() / "Library/Application Support/gemcue/config.json"
+CONFIG = system.DATA / "config.json"
 
 
 def saved_lang():
