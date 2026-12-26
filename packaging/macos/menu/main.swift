@@ -1,0 +1,623 @@
+import AppKit
+import ServiceManagement
+
+let zh = (ProcessInfo.processInfo.environment["GEMCUE_LANG"] ?? Locale.preferredLanguages.first ?? "en").lowercased().hasPrefix("zh")
+func T(_ a: String, _ b: String) -> String { zh ? a : b }
+let page: String = {
+    let t = NSDictionary(contentsOfFile: "/System/Library/ExtensionKit/Extensions/SecurityPrivacyExtension.appex/Contents/Resources/Localizable.loctable")
+    return (t?[zh ? "zh_TW" : "en"] as? [String: Any])?["ACCESSIBILITY"] as? String ?? T("輔助使用", "Accessibility")
+}()
+func rgb(_ h: Int) -> NSColor { NSColor(srgbRed: CGFloat(h >> 16 & 255) / 255, green: CGFloat(h >> 8 & 255) / 255, blue: CGFloat(h & 255) / 255, alpha: 1) }
+
+let gemini = "com.google.GeminiMacOS"
+let store = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/gemcue")
+let cli = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/gemcue")
+let W: CGFloat = 320
+
+struct Item: Decodable { let project: String; let since: Double? }
+struct Last: Decodable { let project: String; let at: Double? }
+struct Missed: Decodable { let project: String; let at: Double; let reason: String? }
+struct Status: Decodable {
+    var state = "idle", accessibility = true, gemini_running = true
+    var running: [Item] = [], queued: [Item] = []
+    var last: Last?, not_sent: Missed?, paused_since: Double?
+    var ready: Bool?
+    var gemini_installed: Bool?, default_set: Bool?, text_only: Bool?
+    var unset: Bool { ready == false && state != "paused" }
+    var step: Int {
+        if state == "paused" { return 0 }
+        if ready == false { return !accessibility ? 1 : gemini_installed == false || !gemini_running ? 2 : 3 }
+        return default_set == false && accessibility && gemini_running && running.isEmpty && queued.isEmpty ? 4 : 0
+    }
+}
+
+struct Setup {
+    var step: Int, busy = false, started = false
+    var progress: String?, error: String?
+}
+
+let settingsPage = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
+let geminiPage = URL(string: "https://gemini.google/mac/")!
+
+func firstSentence(_ s: String) -> String {
+    if let r = s.range(of: "。") { return String(s[..<r.upperBound]) }
+    if let r = s.range(of: ". ") { return String(s[..<r.lowerBound]) + "." }
+    return s
+}
+
+let serial = DispatchQueue(label: "pause", qos: .userInitiated)
+func gemcue(_ args: [String], on q: DispatchQueue = .global(qos: .userInitiated), done: @escaping (Data) -> Void) {
+    q.async {
+        let p = Process(), out = Pipe()
+        p.executableURL = cli; p.arguments = args
+        p.standardOutput = out; p.standardError = FileHandle.nullDevice; p.standardInput = FileHandle.nullDevice
+        var data = Data()
+        if (try? p.run()) != nil { data = out.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit() }
+        DispatchQueue.main.async { done(data) }
+    }
+}
+
+func gemcueLines(_ args: [String], line: @escaping (String) -> Void, done: @escaping (Int32, Data) -> Void) -> Process {
+    let p = Process(), out = Pipe(), err = Pipe()
+    p.executableURL = cli; p.arguments = args
+    p.standardOutput = out; p.standardError = err; p.standardInput = FileHandle.nullDevice
+    do { try p.run() } catch { DispatchQueue.main.async { done(-1, Data()) }; return p }
+    DispatchQueue.global(qos: .userInitiated).async {
+        var buffer = Data()
+        while true {
+            let chunk = err.fileHandleForReading.availableData
+            if chunk.isEmpty { break }
+            buffer.append(chunk)
+            while let n = buffer.firstIndex(of: 10) {
+                let text = String(decoding: buffer[buffer.startIndex..<n], as: UTF8.self)
+                buffer.removeSubrange(buffer.startIndex...n)
+                DispatchQueue.main.async { line(text.hasPrefix("[gemcue] ") ? String(text.dropFirst(9)) : text) }
+            }
+        }
+        let data = out.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit()
+        DispatchQueue.main.async { done(p.terminationStatus, data) }
+    }
+    return p
+}
+
+func glyph(_ state: String, lit: Bool = true) -> NSImage {
+    let name = ["paused": "menu-paused", "attention": "menu-attention"][state] ?? (lit ? "menu-idle" : "menu-off")
+    let img = Bundle.main.image(forResource: name) ?? NSApp.applicationIconImage.copy() as! NSImage
+    img.size = NSSize(width: 18, height: 18); img.isTemplate = true
+    return img
+}
+
+func ago(_ t: Double) -> String {
+    let s = Date().timeIntervalSince1970 - t
+    if s < 60 { return T("剛剛", "just now") }
+    if s < 3600 { return T("\(Int(s / 60)) 分鐘前", "\(Int(s / 60)) min ago") }
+    let f = DateFormatter(); f.dateFormat = s < 72000 ? "HH:mm" : T("M/d HH:mm", "MMM d HH:mm")
+    return f.string(from: Date(timeIntervalSince1970: t))
+}
+
+func took(_ t: Double) -> String {
+    let m = Int((Date().timeIntervalSince1970 - t) / 60)
+    return m < 1 ? T("不到 1 分鐘", "under 1 min") : T("已 \(m) 分鐘", "\(m) min")
+}
+
+final class Tube: NSView {
+    let stack = NSStackView(), frozen: Bool
+    init(width: CGFloat, frozen: Bool = false) {
+        self.frozen = frozen
+        super.init(frame: .zero)
+        stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 5
+        stack.edgeInsets = NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14); stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([stack.topAnchor.constraint(equalTo: topAnchor), stack.bottomAnchor.constraint(equalTo: bottomAnchor), stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+                                     stack.trailingAnchor.constraint(equalTo: trailingAnchor), widthAnchor.constraint(equalToConstant: width)])
+    }
+    required init?(coder: NSCoder) { nil }
+    override func draw(_ r: NSRect) {
+        NSBezierPath(roundedRect: bounds, xRadius: 10, yRadius: 10).addClip()
+        NSGradient(starting: rgb(0x16241C), ending: rgb(0x060C08))?.draw(in: bounds, relativeCenterPosition: NSPoint(x: 0, y: 0.2))
+        NSColor(white: 0, alpha: 0.2).setFill()
+        for y in stride(from: 0, to: bounds.height, by: 3) { NSRect(x: 0, y: y, width: bounds.width, height: 1).fill(using: .sourceOver) }
+        if !frozen { return }
+        for (x, w, y, c) in [(0.06, 0.13, 7, 0xD4FFE4), (0.24, 0.28, 7, 0x7FA48C), (0.55, 0.06, 7, 0xD4FFE4), (0.70, 0.23, 7, 0x7FA48C),
+                             (0.0, 0.11, 3, 0x7FA48C), (0.33, 0.08, 3, 0xD4FFE4), (0.58, 0.24, 3, 0x7FA48C), (0.88, 0.12, 3, 0xD4FFE4)] as [(CGFloat, CGFloat, CGFloat, Int)] {
+            rgb(c).withAlphaComponent(0.75).setFill(); NSRect(x: x * bounds.width, y: y, width: w * bounds.width, height: 1).fill(using: .sourceOver)
+        }
+    }
+}
+
+final class Osd: NSView {
+    private let word = NSAttributedString(string: T("暫停", "PAUSE"), attributes: [.font: NSFont.monospacedSystemFont(ofSize: zh ? 15 : 14, weight: .bold), .foregroundColor: rgb(0xD4FFE4)])
+    static let pad: CGFloat = 10
+    override var intrinsicContentSize: NSSize { NSSize(width: ceil(word.size().width) + 17 + Osd.pad * 2, height: 20 + Osd.pad * 2) }
+    override func draw(_ r: NSRect) {
+        let glow = NSShadow(); glow.shadowColor = rgb(0x4BE08A).withAlphaComponent(0.85); glow.shadowBlurRadius = 8; glow.set()
+        rgb(0xD4FFE4).setFill()
+        for x in [0, 6.6] as [CGFloat] { NSBezierPath(roundedRect: NSRect(x: Osd.pad + x, y: Osd.pad + 4, width: 3.4, height: 12), xRadius: 0.6, yRadius: 0.6).fill() }
+        word.draw(at: NSPoint(x: Osd.pad + 17, y: Osd.pad + (20 - word.size().height) / 2))
+    }
+}
+
+final class KeyCell: NSButtonCell {
+    var lower: CGFloat = 0
+    override func drawTitle(_ t: NSAttributedString, withFrame f: NSRect, in v: NSView) -> NSRect {
+        super.drawTitle(t, withFrame: f.offsetBy(dx: 0, dy: v.isFlipped ? lower : -lower), in: v)
+    }
+}
+
+final class Key: NSButton {
+    override class var cellClass: AnyClass? { get { KeyCell.self } set {} }
+    var drop: NSLayoutConstraint? { didSet { lower(2.25) } }
+    private func lower(_ y: CGFloat) { (cell as? KeyCell)?.lower = y; needsDisplay = true }
+    override func mouseDown(with e: NSEvent) { press(true); super.mouseDown(with: e); press(false) }
+    func press(_ on: Bool) {
+        guard let drop else { layer?.opacity = on ? 0.55 : 1; return }
+        drop.constant = on ? 4 : 0; lower(on ? 0 : 2.25); layer?.backgroundColor = rgb(on ? 0x18231E : 0x22302A).cgColor
+        superview?.layoutSubtreeIfNeeded(); superview?.displayIfNeeded()
+    }
+}
+
+final class Card: NSViewController {
+    var act: ((String) -> Void)?
+    private let stack = NSStackView()
+    private let ink = 0x22302A, soft = 0x5E6458, paper = 0xF4F1EA, core = 0xD4FFE4, dim = 0x7FA48C, green = 0x4BE08A, amber = 0xFFC46B
+
+    override func loadView() {
+        view = NSView(); view.wantsLayer = true; view.layer?.backgroundColor = rgb(paper).cgColor
+        stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 11
+        stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        NSLayoutConstraint.activate([stack.topAnchor.constraint(equalTo: view.topAnchor), stack.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+                                     stack.leadingAnchor.constraint(equalTo: view.leadingAnchor), stack.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                                     view.widthAnchor.constraint(equalToConstant: W)])
+    }
+
+    private func text(_ s: String, _ size: CGFloat, _ color: Int, _ font: NSFont? = nil) -> NSTextField {
+        let t = NSTextField(labelWithString: s)
+        t.font = font ?? .systemFont(ofSize: size); t.textColor = rgb(color)
+        t.lineBreakMode = .byTruncatingMiddle; t.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return t
+    }
+    private func para(_ s: String, _ color: Int, _ font: NSFont, width: CGFloat, lines: Int) -> NSTextField {
+        let t = NSTextField(wrappingLabelWithString: s)
+        t.font = font; t.textColor = rgb(color); t.isSelectable = false
+        t.maximumNumberOfLines = lines; t.cell?.truncatesLastVisibleLine = true; t.lineBreakStrategy = []
+        t.preferredMaxLayoutWidth = width; t.widthAnchor.constraint(equalToConstant: width).isActive = true
+        return t
+    }
+    private func bold(_ s: String, _ size: CGFloat = 12.5) -> NSTextField { text(s, size, ink, .boldSystemFont(ofSize: size)) }
+    private func mono(_ s: String, _ color: Int) -> NSTextField { text(s, 12.5, color, .monospacedSystemFont(ofSize: 12.5, weight: .regular)) }
+
+    private func button(_ title: String, _ id: String, symbol: String? = nil, primary: Bool = false) -> Key {
+        let b = Key(title: "", target: self, action: #selector(tap(_:)))
+        b.identifier = NSUserInterfaceItemIdentifier(id); b.isBordered = false; b.setAccessibilityLabel(title)
+        let label = NSMutableAttributedString()
+        if let symbol, let i = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 11, weight: .bold).applying(.init(paletteColors: [rgb(primary ? paper : ink)]))) {
+            let a = NSTextAttachment(); a.image = i; a.bounds = NSRect(x: 0, y: ((primary ? 9.2 : 8.4) - i.size.height) / 2, width: i.size.width, height: i.size.height)
+            label.append(NSAttributedString(attachment: a)); label.append(NSAttributedString(string: "  "))
+        }
+        label.append(NSAttributedString(string: title))
+        label.addAttributes([.font: NSFont.systemFont(ofSize: primary ? 13 : 12, weight: .semibold), .foregroundColor: rgb(primary ? paper : ink)], range: NSRange(location: 0, length: label.length))
+        b.attributedTitle = label
+        b.wantsLayer = true; b.layer?.cornerRadius = primary ? 8 : 6; b.layer?.backgroundColor = rgb(primary ? ink : 0xEAE6DC).cgColor
+        b.heightAnchor.constraint(equalToConstant: primary ? 36 : 24).isActive = true
+        b.widthAnchor.constraint(equalToConstant: primary ? W - 32 : ceil(label.size().width) + 20).isActive = true
+        return b
+    }
+
+    private func bigKey(_ title: String, _ id: String, _ symbol: String?) -> NSView {
+        let b = button(title, id, symbol: symbol, primary: true), box = NSView(), edge = NSView()
+        edge.wantsLayer = true; edge.layer?.cornerRadius = 8; edge.layer?.backgroundColor = rgb(0x0F1714).cgColor
+        for v in [edge, b] { v.translatesAutoresizingMaskIntoConstraints = false; box.addSubview(v) }
+        let drop = b.topAnchor.constraint(equalTo: box.topAnchor); b.drop = drop
+        NSLayoutConstraint.activate([drop, b.leadingAnchor.constraint(equalTo: box.leadingAnchor), box.widthAnchor.constraint(equalToConstant: W - 32), box.heightAnchor.constraint(equalToConstant: 40),
+                                     edge.topAnchor.constraint(equalTo: box.topAnchor, constant: 4), edge.heightAnchor.constraint(equalToConstant: 36),
+                                     edge.leadingAnchor.constraint(equalTo: box.leadingAnchor), edge.trailingAnchor.constraint(equalTo: box.trailingAnchor)])
+        return box
+    }
+
+    private func row(_ l: NSView, _ r: NSView? = nil, width: CGFloat = W - 32) -> NSView {
+        let gap = NSView(); gap.setContentHuggingPriority(.init(1), for: .horizontal)
+        let s = NSStackView(views: r == nil ? [l] : [l, gap, r!]); s.spacing = 8; s.alignment = .centerY
+        r?.setContentCompressionResistancePriority(.required, for: .horizontal)
+        s.widthAnchor.constraint(equalToConstant: width).isActive = true
+        return s
+    }
+
+    @objc private func tap(_ b: NSControl) { act?(b.identifier?.rawValue ?? "") }
+
+    private func screen(_ s: Status, _ setup: Setup?) -> Tube {
+        let off = s.state == "paused", t = Tube(width: W - 32, frozen: off), inner = W - 60
+        let lead = off ? 0x266A43 : green, main = off ? 0x607769 : core, rest = off ? 0x465E4F : dim
+        func head(_ mark: String, _ c: Int, _ m: String, _ mc: Int) {
+            let h = NSStackView(views: [mono(mark, c), mono(m, mc)]); h.spacing = 7; t.stack.addArrangedSubview(h)
+        }
+        func detail(_ a: String, _ b: String) { t.stack.addArrangedSubview(row(mono("  " + a, rest), mono(b, rest), width: inner)) }
+        if let g = setup {
+            let (title, body) = words(s, g)
+            let working = g.busy && g.step >= 3
+            head(working ? ">" : "!", working ? green : amber, title, working ? core : amber)
+            t.stack.addArrangedSubview(para(body, dim, .monospacedSystemFont(ofSize: 12, weight: .regular), width: inner, lines: 5))
+            return t
+        }
+        if s.state == "attention" {
+            head("!", amber, s.accessibility ? T("Gemini 未開啟", "Gemini is not open") : T("權限未開啟", "Permission is off"), amber)
+        } else {
+            let busy = T("\(s.running.count) 件進行中", "\(s.running.count) in progress") + (s.queued.isEmpty ? "" : T("，\(s.queued.count) 件排隊", ", \(s.queued.count) queued"))
+            head(">", lead, s.running.isEmpty && s.queued.isEmpty ? T("沒有工作", "No jobs") : busy, main)
+        }
+        for (j, waiting) in (s.running.map { ($0, false) } + s.queued.map { ($0, true) }).prefix(3) { detail(j.project, waiting ? T("排隊中", "queued") : j.since.map(took) ?? "") }
+        if let m = s.not_sent {
+            let why = ["gemini_not_running": T("Gemini 未開啟", "Gemini closed"), "no_spare_chat": T("對話不夠用", "no idle chat"), "locked": T("螢幕鎖定", "locked")][m.reason ?? ""] ?? T("看 agent 對話", "see agent")
+            detail(T("\(ago(m.at))有一件沒送出", "Not sent · \(ago(m.at))"), s.state == "attention" ? "" : why)
+        } else if let l = s.last, s.running.isEmpty, s.queued.isEmpty { detail(T("最近完成", "Last finished"), l.at.map(ago) ?? "") }
+        if off {
+            let o = Osd(); o.translatesAutoresizingMaskIntoConstraints = false; t.addSubview(o)
+            NSLayoutConstraint.activate([o.trailingAnchor.constraint(equalTo: t.trailingAnchor, constant: Osd.pad - 14), o.topAnchor.constraint(equalTo: t.topAnchor, constant: 9 - Osd.pad)])
+        }
+        return t
+    }
+
+    private func words(_ s: Status, _ g: Setup) -> (String, String) {
+        if let e = g.error { return (T("這一步沒有完成", "That did not work"), e) }
+        switch g.step {
+        case 1: return (T("需要你授權", "Permission needed"),
+                        g.busy ? T("在打開的清單找到 gemcue，打開右邊的開關。清單裡沒有的話，按清單下方的「+」，\n從「應用程式」加入。",
+                                   "Find gemcue in the list and turn on its switch. Not listed? Click + below the list and add it from Applications.")
+                               : T("gemcue 要靠這項權限操作 Gemini。按下按鈕會打開系統設定的清單。",
+                                   "gemcue needs this to operate Gemini. The button opens the list in System Settings."))
+        case 2: return s.gemini_installed == false
+            ? (T("尚未安裝 Gemini", "Gemini is not installed"), T("下載並安裝 Gemini 桌面版，開啟後登入，\n接著自動繼續。", "Download and install Gemini Desktop, then open it and sign in. Setup continues by itself."))
+            : (T("Gemini 未開啟", "Gemini is not open"), T("開啟 Gemini 並登入，登入後會自動繼續。", "Open Gemini and sign in. Setup then continues by itself."))
+        case 3: return g.busy
+            ? (T("正在建立對話", "Creating chats"), g.progress.map { $0.count > 110 ? $0.prefix(110) + "…" : $0 } ?? T("準備中…", "Getting ready…"))
+            : (T("還沒有專用對話", "No reserved chats yet"), T("gemcue 會在 Gemini 建立幾個專用對話。\n按下按鈕後，請點一下 Gemini 的視窗，\n約 30 秒完成。",
+                                                           "gemcue creates its own chats in Gemini. After you start, click the Gemini window. It takes about 30 seconds."))
+        default: return (g.busy ? T("正在儲存", "Saving") : T("還沒有預設值", "No defaults yet"),
+                         T("建議設定：一般對話、最強模型、中等思考。agent 沒有指定時照這組。", "Suggested: Chat mode, strongest model, medium thinking. Used when an agent does not choose."))
+        }
+    }
+
+    private func action(_ s: Status, _ g: Setup) -> ((String, String, String?), String) {
+        if g.error != nil { return ((T("再試一次", "Try again"), "retry", "arrow.clockwise"), T("處理好上面的問題再按。", "Fix the problem above first.")) }
+        let go = (g.started || g.step > 1 ? T("繼續設定", "Continue setup") : T("開始設定", "Start setup"), "setup", "play.fill" as String?)
+        let wait = (T("設定中…", "Setting up…"), "wait", nil as String?)
+        switch g.step {
+        case 1: return g.busy ? ((T("再打開設定頁面", "Open the list again"), "page", nil), T("開關打開後自動接下一步。", "Setup continues once the switch is on."))
+                              : (go, T("做完會自動接下一步。", "Each step leads to the next."))
+        case 2: return (s.gemini_installed == false ? (T("下載 Gemini", "Download Gemini"), "download", "arrow.down") : (T("開啟 Gemini", "Open Gemini"), "gemini", nil),
+                        T("做完會自動接下一步。", "Each step leads to the next."))
+        case 3: return g.busy ? (wait, T("請點一下 Gemini 的視窗，約 30 秒由工具操作。", "Click the Gemini window. The tool then works for about 30 seconds."))
+                              : (go, T("這段時間先不要打字。", "Do not type while it works."))
+        default: return (g.busy ? wait : (T("使用建議設定", "Use suggested settings"), "defaults", "checkmark"), T("按了才會套用。", "Nothing changes until you click."))
+        }
+    }
+
+    func show(_ s: Status, note: String? = nil, slow: Bool = false, setup: Setup? = nil) {
+        _ = view
+        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let name = setup.map { T("設定 \($0.step)／4", "Setup \($0.step)/4") } ?? ["paused": T("已暫停", "Paused"), "attention": T("需要處理", "Needs attention"), "working": T("工作中", "Working")][s.state] ?? T("閒置", "Idle")
+        let icon = NSImageView(image: Bundle.main.image(forResource: "logo") ?? NSApp.applicationIconImage); icon.imageScaling = .scaleProportionallyUpOrDown
+        icon.widthAnchor.constraint(equalToConstant: 30).isActive = true; icon.heightAnchor.constraint(equalToConstant: 30).isActive = true
+        let title = NSStackView(views: [icon, text("gemcue", 17, ink, .monospacedSystemFont(ofSize: 17, weight: .bold))]); title.spacing = 8
+        stack.addArrangedSubview(row(title, bold(name, 13)))
+        stack.addArrangedSubview(screen(s, setup))
+        let off = s.state == "paused"
+        if let g = setup {
+            let m = action(s, g).0; stack.addArrangedSubview(bigKey(m.0, m.1, m.2))
+        } else if s.state == "attention" {
+            let m: (String, String, String?) = !s.accessibility ? (T("開啟系統設定", "Open System Settings"), "settings", nil)
+                : s.gemini_installed == false ? (T("下載 Gemini", "Download Gemini"), "download", "arrow.down") : (T("開啟 Gemini", "Open Gemini"), "gemini", nil)
+            stack.addArrangedSubview(bigKey(m.0, m.1, m.2))
+        }
+        if let note = note ?? (setup == nil && !off && s.text_only == true ? T("這個帳號只能送純文字，不能送資料夾與圖片。", "This account can send plain text only, not folders or images.") : nil) {
+            stack.addArrangedSubview(para(note, soft, .systemFont(ofSize: 11.5), width: W - 32, lines: 3))
+        }
+        if slow {
+            stack.addArrangedSubview(row(button(off ? T("正在暫停…", "Pausing…") : T("正在恢復…", "Resuming…"), "wait")))
+        } else if setup == nil || !s.unset && !off {
+            stack.addArrangedSubview(row(off ? button(T("恢復送件", "Resume"), "resume", symbol: "play.fill") : button(T("暫停送件", "Pause"), "pause", symbol: "pause.fill")))
+        }
+        view.layoutSubtreeIfNeeded()
+        preferredContentSize = NSSize(width: W, height: stack.fittingSize.height)
+    }
+}
+
+final class Menu: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    let pop = NSPopover(), card = Card()
+    var now = Status(), blink: Timer?, lit = true, watch: [DispatchSourceFileSystemObject] = [], selfWatch: DispatchSourceFileSystemObject?, pending = false
+    var turn = 0, switching = false, slow = false, note: String?, poll: Timer?, ticks = 0
+    var guiding = false, loaded = false, last = 0, busy = 0, progress: String?, failed: (step: Int, why: String)?, finished = false, running: Process?, granted = 0
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        item.button?.target = self; item.button?.action = #selector(toggle); item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        item.behavior = [.removalAllowed, .terminationOnRemoval]; item.isVisible = true
+        item.button?.setAccessibilityLabel("gemcue")
+        pop.contentViewController = card; pop.behavior = .transient; pop.animates = false; pop.appearance = NSAppearance(named: .aqua); pop.delegate = self
+        card.act = { [weak self] in self?.handle($0) }
+        if CommandLine.arguments.contains("--shot") { shoot(); return }
+        draw(); refresh(); follow(); watchSelf()
+        let c = NSWorkspace.shared.notificationCenter
+        for k in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            c.addObserver(forName: k, object: nil, queue: .main) { [weak self] n in
+                if (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier == gemini { self?.soon() }
+            }
+        }
+    }
+
+    func applicationWillTerminate(_ n: Notification) { if running?.isRunning == true { running?.terminate() } }
+
+    func popoverDidClose(_ n: Notification) {
+        if finished { finished = false; draw() }
+        if now.step == 0, failed != nil { failed = nil; draw() }
+    }
+
+    func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { if !pop.isShown { toggle() }; return false }
+
+    func watchSelf() {
+        guard let me = Bundle.main.executablePath else { return }
+        let fd = open(me, O_EVTONLY); if fd < 0 { return }
+        let s = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.delete, .rename], queue: .main)
+        s.setEventHandler {
+            s.cancel()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+                if FileManager.default.isExecutableFile(atPath: me) {
+                    let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/sh")
+                    p.arguments = ["-c", "sleep 1; exec /usr/bin/open -g \"$0\"", Bundle.main.bundlePath]; try? p.run()
+                }
+                NSApp.terminate(nil)
+            }
+        }
+        s.setCancelHandler { close(fd) }; s.resume(); selfWatch = s
+    }
+
+    func follow() {
+        watch.forEach { $0.cancel() }; watch = []
+        for d in [store, store.appendingPathComponent("jobs"), store.appendingPathComponent("queue")] {
+            try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+            let fd = open(d.path, O_EVTONLY); if fd < 0 { continue }
+            let s = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: .main)
+            s.setEventHandler { [weak self] in self?.soon() }; s.setCancelHandler { close(fd) }; s.resume(); watch.append(s)
+        }
+    }
+
+    func soon() {
+        if pending { return }
+        pending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.pending = false; self?.refresh() }
+    }
+
+    func refresh() {
+        let mine = turn
+        gemcue(["status", "--json"]) { [weak self] d in
+            guard let self, !self.switching, mine == self.turn, let s = try? JSONDecoder().decode(Status.self, from: d) else { return }
+            self.now = s
+            self.granted = self.busy == 1 && s.accessibility ? self.granted + 1 : 0
+            if self.granted == 2 { self.running?.terminate() }
+            self.advance(); self.draw()
+        }
+    }
+
+    func advance() {
+        if !loaded {
+            loaded = true
+            if now.unset, CommandLine.arguments.contains("--installed") || !UserDefaults.standard.bool(forKey: "guided") { guiding = true }
+            UserDefaults.standard.set(true, forKey: "guided")
+        }
+        if busy != 0 { return }
+        let step = now.step
+        if let f = failed, step != 0, step < f.step { failed = nil }
+        if !guiding || failed != nil || now.state == "paused" || step == last { return }
+        let was = last; last = step
+        switch step {
+        case 1: grant()
+        case 3: setUpChats(after: was == 2 ? 5 : 0); reveal()
+        case 2, 4: reveal()
+        default:
+            if was > 0, now.ready == true, now.default_set != false { guiding = false; finished = true; reveal() }
+        }
+    }
+
+    var setup: Setup? {
+        if busy != 0 { return Setup(step: busy, busy: true, started: true, progress: progress) }
+        if let f = failed { return Setup(step: f.step, started: true, error: f.why) }
+        return now.step == 0 ? nil : Setup(step: now.step, started: guiding || last > 0)
+    }
+
+    func reveal() {
+        guard !pop.isShown, let b = item.button else { return }
+        draw(); pop.contentSize = card.preferredContentSize
+        pop.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
+    }
+
+    func grant() {
+        if busy != 0 { return }
+        busy = 1; failed = nil; progress = nil
+        running = gemcueLines(["doctor", "--request-access", "--guide", "--json"], line: { _ in }) { [weak self] code, _ in
+            guard let self else { return }
+            if code != 0 && code != 3 && !self.now.accessibility {
+                self.busy = 0; self.failed = (1, T("沒有打開權限設定。", "Could not open the permission settings.")); self.draw(); self.refresh()
+            } else { self.settle() }
+        }
+        draw()
+    }
+
+    func setUpChats(after delay: Double = 0) {
+        if busy != 0 { return }
+        busy = 3; failed = nil; progress = nil; draw()
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else { return }
+            self.running = gemcueLines(["init", "--json"], line: { [weak self] l in self?.progress = l; self?.draw() }) { [weak self] code, d in
+                self?.finish(3, code == 0 || code == 5, d)
+            }
+        }
+    }
+
+    func useDefaults() {
+        if busy != 0 { return }
+        guiding = true; busy = 4; last = 4; failed = nil; draw()
+        running = gemcueLines(["config", "default", "--mode", "chat", "--model", "strongest", "--effort", "medium", "--json"], line: { _ in }) { [weak self] code, d in
+            self?.finish(4, code == 0, d)
+        }
+    }
+
+    private func finish(_ step: Int, _ ok: Bool, _ data: Data) {
+        if ok { settle(); return }
+        let why = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["error"] as? String
+        busy = 0; failed = (step, why.map(firstSentence) ?? T("指令沒有跑完。", "The command did not finish."))
+        draw(); reveal(); refresh()
+    }
+
+    private func settle() {
+        gemcue(["status", "--json"]) { [weak self] d in
+            guard let self else { return }
+            self.busy = 0; self.granted = 0; self.turn += 1
+            if let s = try? JSONDecoder().decode(Status.self, from: d) { self.now = s }
+            self.advance(); self.draw()
+        }
+    }
+
+    func keepLooking() {
+        if !(now.unset || now.state == "attention" || guiding) { poll?.invalidate(); poll = nil; return }
+        if poll != nil { return }
+        poll = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.ticks += 1; if self.pop.isShown || self.guiding || self.ticks % 5 == 0 { self.refresh() }
+        }
+    }
+
+    func draw() {
+        blink?.invalidate(); blink = nil; lit = true
+        let creating = busy == 3
+        item.button?.image = glyph(creating ? "working" : now.unset ? "attention" : now.state)
+        item.button?.toolTip = creating ? T("gemcue 設定中", "gemcue is setting up") : now.unset ? T("gemcue 尚未設定", "gemcue is not set up yet") : ["paused": T("gemcue 已暫停", "gemcue is paused"), "attention": T("gemcue 需要處理", "gemcue needs attention"), "working": T("gemcue 工作中", "gemcue is working")][now.state] ?? "gemcue"
+        if creating || (now.state == "working" && !now.unset) {
+            blink = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { [weak self] _ in
+                guard let self else { return }
+                self.lit.toggle(); self.item.button?.image = glyph("working", lit: self.lit)
+            }
+        }
+        keepLooking()
+        let done = finished && setup == nil ? (now.text_only == true ? T("只能送純文字。叫你的 agent 執行 gemcue guide 就會用。", "Plain text only. Tell your agent to run gemcue guide.")
+                                                                  : T("設定完成。叫你的 agent 執行 gemcue guide 就會用。", "All set. Tell your agent to run gemcue guide.")) : nil
+        card.show(now, note: note ?? done, slow: slow, setup: setup)
+        if pop.isShown { pop.contentSize = card.preferredContentSize }
+    }
+
+    private func options(_ b: NSStatusBarButton) {
+        pop.performClose(nil)
+        let m = NSMenu()
+        let login = m.addItem(withTitle: T("登入時自動開啟", "Open at login"), action: #selector(flipLogin), keyEquivalent: ""); login.target = self
+        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        m.addItem(.separator())
+        m.addItem(withTitle: T("結束 gemcue", "Quit gemcue"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        m.popUp(positioning: nil, at: NSPoint(x: 0, y: b.bounds.height + 5), in: b)
+    }
+    @objc private func flipLogin() { handle("login"); if note != nil { reveal() } }
+
+    @objc func toggle() {
+        guard let b = item.button else { return }
+        if let e = NSApp.currentEvent, e.type == .rightMouseUp || e.modifierFlags.contains(.control) { options(b); return }
+        if pop.isShown { pop.performClose(nil); return }
+        note = nil; draw(); refresh()
+        pop.contentSize = card.preferredContentSize
+        pop.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
+        pop.contentViewController?.view.window?.makeKey()
+    }
+
+    func flip(_ id: String) {
+        turn += 1; let mine = turn, was = now
+        switching = true; slow = false; note = nil
+        now.paused_since = id == "pause" ? Date().timeIntervalSince1970 : nil
+        now.state = id == "pause" ? "paused" : !(now.accessibility && now.gemini_running) ? "attention" : now.running.isEmpty && now.queued.isEmpty ? "idle" : "working"
+        draw()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            if let self, self.switching, mine == self.turn { self.slow = true; self.draw() }
+        }
+        gemcue([id, "--json"], on: serial) { [weak self] d in
+            guard let self, mine == self.turn else { return }
+            self.switching = false; self.slow = false
+            let done = ((try? JSONSerialization.jsonObject(with: d)) as? [String: Any])?["paused"] as? Bool == (id == "pause")
+            if !done { self.now = was; self.note = T("沒有切換成功，請再按一次。", "That did not work. Please try again.") }
+            self.draw()
+            self.refresh()
+        }
+    }
+
+    func handle(_ id: String) {
+        switch id {
+        case "pause", "resume": flip(id)
+        case "wait": break
+        case "setup", "retry":
+            let step = failed?.step ?? now.step
+            guiding = true; failed = nil; last = step
+            if step == 1 { pop.performClose(nil); grant() } else if step == 3 { setUpChats() } else if step == 4 { useDefaults() } else { draw() }
+        case "defaults": useDefaults()
+        case "settings":
+            pop.performClose(nil); grant()
+        case "page": NSWorkspace.shared.open(settingsPage); pop.performClose(nil)
+        case "download": guiding = true; last = now.step; NSWorkspace.shared.open(geminiPage); pop.performClose(nil)
+        case "gemini":
+            guiding = true; last = now.step
+            if let u = NSWorkspace.shared.urlForApplication(withBundleIdentifier: gemini) { NSWorkspace.shared.openApplication(at: u, configuration: .init()) }
+            pop.performClose(nil)
+        case "login":
+            let me = SMAppService.mainApp; note = nil
+            do { if me.status == .enabled { try me.unregister() } else { try me.register() } } catch { note = T("沒有設定成功，請到系統設定的「登入項目」開啟。", "Could not change it. Use Login Items in System Settings.") }
+            if me.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+            draw()
+        default: NSApp.terminate(nil)
+        }
+    }
+
+    func shoot() {
+        let dir = URL(fileURLWithPath: CommandLine.arguments.last!)
+        let t = Date().timeIntervalSince1970
+        let cases: [(String, Status)] = [
+            ("idle", Status(last: Last(project: "my-app", at: t - 780))),
+            ("working", Status(state: "working", running: [Item(project: "my-app", since: t - 130), Item(project: "website", since: t - 20)], queued: [Item(project: "docs", since: t - 5)])),
+            ("paused", Status(state: "paused", last: Last(project: "my-app", at: t - 780), paused_since: t - 200)),
+            ("attention", Status(state: "attention", gemini_running: false, not_sent: Missed(project: "my-app", at: t - 70, reason: "gemini_not_running"))),
+            ("textonly", Status(ready: true, default_set: true, text_only: true))]
+        let new = Status(state: "attention", accessibility: false, ready: false), noGemini = Status(state: "attention", gemini_running: false, ready: false, gemini_installed: false)
+        let closed = Status(state: "attention", gemini_running: false, ready: false, gemini_installed: true), chats = Status(ready: false), last = Status(ready: true, default_set: false)
+        var setups: [(String, Status, Setup?, String?)] = [
+            ("step1", new, Setup(step: 1), nil), ("step1-running", new, Setup(step: 1, busy: true, started: true), nil), ("step1-again", new, Setup(step: 1, started: true), nil),
+            ("step2-install", noGemini, Setup(step: 2), nil), ("step2-open", closed, Setup(step: 2), nil),
+            ("step3", chats, Setup(step: 3), nil), ("step3-preparing", chats, Setup(step: 3, busy: true), nil),
+            ("step3-running", chats, Setup(step: 3, busy: true, progress: T("請點一下 Gemini 的視窗，接下來約 30 秒由工具操作。最多等 300 秒", "Click the Gemini window; the tool will then work for about 30 seconds. Waiting up to 300 seconds")), nil),
+            ("step3-long", chats, Setup(step: 3, busy: true, progress: String(repeating: T("很長的進度訊息，", "a very long progress message, "), count: 20)), nil),
+            ("step3-failed", chats, Setup(step: 3, error: firstSentence(T("找不到「新對話」按鈕。側欄收起來的話請展開", "Cannot find the New chat button. Expand the sidebar if it is collapsed"))), nil),
+            ("step4", last, Setup(step: 4), nil), ("step4-running", last, Setup(step: 4, busy: true), nil),
+            ("done", Status(ready: true, default_set: true), nil, T("設定完成。叫你的 agent 執行 gemcue guide 就會用。", "All set. Tell your agent to run gemcue guide.")),
+            ("done-textonly", Status(ready: true, default_set: true, text_only: true), nil, T("只能送純文字。叫你的 agent 執行 gemcue guide 就會用。", "Plain text only. Tell your agent to run gemcue guide."))]
+        setups += cases.map { ($0.0, $0.1, nil, nil) }
+        for (n, s, g, note) in setups {
+            card.show(s, note: note, setup: g)
+            let v = card.view; v.frame = NSRect(origin: .zero, size: card.preferredContentSize); v.appearance = NSAppearance(named: .aqua); v.layoutSubtreeIfNeeded()
+            save(v, dir.appendingPathComponent("card-\(n).png"))
+            for (mode, bg) in [("light", NSColor(white: 0.93, alpha: 1)), ("dark", NSColor(white: 0.13, alpha: 1))] {
+                let g = glyph(s.unset ? "attention" : s.state), size = NSSize(width: 44, height: 24)
+                let out = NSImage(size: size, flipped: false) { r in
+                    bg.setFill(); r.fill()
+                    g.draw(in: NSRect(x: (44 - g.size.width) / 2, y: 3, width: g.size.width, height: g.size.height)); return true
+                }
+                let iv = NSImageView(image: out); iv.frame = NSRect(origin: .zero, size: size); save(iv, dir.appendingPathComponent("icon-\(n)-\(mode).png"))
+            }
+        }
+        NSApp.terminate(nil)
+    }
+
+    func save(_ v: NSView, _ u: URL) {
+        let k: CGFloat = 3, r = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(v.bounds.width * k), pixelsHigh: Int(v.bounds.height * k), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        r.size = v.bounds.size
+        v.cacheDisplay(in: v.bounds, to: r)
+        try? r.representation(using: .png, properties: [:])?.write(to: u)
+    }
+}
+
+let app = NSApplication.shared, menu = Menu()
+app.setActivationPolicy(.accessory)
+app.delegate = menu
+app.run()

@@ -1,0 +1,28 @@
+name: Bug report
+description: Something did not work. English, 繁體中文 and 日本語 are all fine.
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The command you ran, what you expected, and what you got. Leave out anything private from your prompt or files.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `gemcue doctor --json`
+      description: It lists your Gemini version and permission state. It may show a path with your user name; remove it if you like.
+      render: json
+    validations:
+      required: true
+  - type: input
+    id: code
+    attributes:
+      label: Exit code
+      description: Run `echo $?` right after the command.
+  - type: input
+    id: agent
+    attributes:
+      label: Agent or terminal
+      placeholder: Claude Code, Codex, Terminal
