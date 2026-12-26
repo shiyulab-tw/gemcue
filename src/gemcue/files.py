@@ -54,7 +54,7 @@ def risky(rel):
 
 def prepare(stage: Path):
     if stage.is_symlink():
-        raise UsageError(T(f"{stage} 是符號連結，不能當中轉資料夾", f"{stage} is a symbolic link and cannot be used as a staging folder"))
+        raise UsageError(T(f"{stage} 是符號連結，不能當中轉資料夾", f"{stage} is a symbolic link and cannot be used as a staging folder", f"{stage} はシンボリックリンクのため、中継フォルダとして使えません"))
     stage.mkdir(mode=0o700, exist_ok=True)
     stage.chmod(0o700)
 
@@ -110,7 +110,7 @@ def copy_in(src: Path, stage: Path, extra=(), include_secrets=False):
 
 def copy_files(paths, stage: Path):
     if len({p.name.lower() for p in paths}) < len(paths):
-        raise UsageError(T("附上的檔案有同名的，請改用 --folder", "Some attached files share a name; use --folder instead"))
+        raise UsageError(T("附上的檔案有同名的，請改用 --folder", "Some attached files share a name; use --folder instead", "添付ファイルに同じ名前のものがあります。--folder を使ってください"))
     for p in paths:
         _copy(p, stage / p.name)
 
@@ -134,11 +134,11 @@ def read_done(stage: Path):
     try:
         fd = os.open(stage / DONE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError as e:
-        raise DeskError(T(f"完成檔不是一般檔案，沒有讀取：{e.strerror}", f"The done file is not a regular file; not read: {e.strerror}")) from e
+        raise DeskError(T(f"完成檔不是一般檔案，沒有讀取：{e.strerror}", f"The done file is not a regular file; not read: {e.strerror}", f"完了ファイルが通常のファイルではないため、読んでいません：{e.strerror}")) from e
     with open(fd, "rb") as f:
         s = os.fstat(fd)
         if not stat.S_ISREG(s.st_mode) or s.st_size > 1_000_000:
-            raise DeskError(T("完成檔不是一般檔案，或超過 1 MB，沒有讀取", "The done file is not a regular file or is over 1 MB; not read"))
+            raise DeskError(T("完成檔不是一般檔案，或超過 1 MB，沒有讀取", "The done file is not a regular file or is over 1 MB; not read", "完了ファイルが通常のファイルではないか、1 MB を超えているため、読んでいません"))
         return f.read().decode(errors="replace").strip()
 
 
@@ -182,7 +182,7 @@ def copy_back(stage: Path, dst: Path, before: dict, apply: bool, ours=None, sour
         _copy(stage / rel, target, follow=False)
         if target.is_symlink():
             target.unlink()
-            raise DeskError(T(f"{rel} 在放回途中變成符號連結，已停止", f"{rel} turned into a symbolic link while being copied back; stopped"))
+            raise DeskError(T(f"{rel} 在放回途中變成符號連結，已停止", f"{rel} turned into a symbolic link while being copied back; stopped", f"{rel} を書き戻す途中で、シンボリックリンクに変わったため中止しました"))
         target.chmod(stat.S_IMODE(old if old is not None else target.stat().st_mode & ~0o111))
         ours[rel] = sig(target)
     return res, after, ours

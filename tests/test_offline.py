@@ -17,13 +17,14 @@ from pathlib import Path
 from unittest import mock
 
 os.environ["GEMCUE_LANG"] = "zh-Hant"
-from gemcue import ax, cli, core, files
+from gemcue import ax, cli, core, errors, files
 from gemcue.ax import UI
 from gemcue.markdown import from_html
 from gemcue.errors import Busy, DeskError, NotReady, NotRunning, Stuck, Unavailable, UsageError
 
 _STATE = tempfile.TemporaryDirectory()
 core.STATE = Path(_STATE.name)
+errors.CONFIG = Path("/nonexistent/config.json")
 ax.screen_locked = lambda: False
 GONE = core._gone
 
@@ -379,6 +380,57 @@ class Clipboard(unittest.TestCase):
         self.assertEqual(self.run_with(True), "使用者剛複製的")
 
 
+class Languages(unittest.TestCase):
+    def setUp(self):
+        self.t = tempfile.TemporaryDirectory()
+        self.f = Path(self.t.name) / "config.json"
+        for p in (mock.patch.object(errors, "CONFIG", self.f), mock.patch.dict(os.environ, clear=False)):
+            p.start()
+            self.addCleanup(p.stop)
+        os.environ.pop("GEMCUE_LANG", None)
+        self.addCleanup(self.t.cleanup)
+        self.addCleanup(errors.lang.cache_clear)
+
+    def now(self):
+        errors.lang.cache_clear()
+        return errors.lang()
+
+    def test_order(self):
+        import Foundation
+        for sys_lang, want in (("zh-Hant-TW", "zh"), ("ja-JP", "ja"), ("fr-FR", "en"), ("en-US", "en")):
+            with mock.patch.object(Foundation, "NSLocale", mock.Mock(preferredLanguages=lambda v=sys_lang: [v])):
+                self.assertEqual(self.now(), want)
+                self.f.write_text('{"lang": "ja"}')
+                self.assertEqual(self.now(), "ja")
+                os.environ["GEMCUE_LANG"] = "en"
+                self.assertEqual((self.now(), errors.T("中", "e", "日"), errors.sep()), ("en", "e", ", "))
+                del os.environ["GEMCUE_LANG"]
+                for bad in ("{", "[]", '{"lang": "xx"}', '{"lang": 3}'):
+                    self.f.write_text(bad)
+                    self.assertEqual(self.now(), want)
+                self.f.unlink()
+
+    def test_config_command(self):
+        with mock.patch.object(core, "STATE", self.f.parent):
+            for how, saved in (("ja", "ja"), ("zh", "zh"), ("auto", None)):
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    cli.cmd_config(["--lang", how, "--json"])
+                self.assertEqual(json.loads(out.getvalue())["lang"], how)
+                self.assertEqual(errors.saved_lang(), saved)
+
+    def test_every_text_has_three_languages(self):
+        import ast
+        src = Path(core.__file__).parent
+        for f in sorted(src.glob("*.py")):
+            for x in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+                if isinstance(x, ast.Call) and getattr(x.func, "id", "") == "T" and not isinstance(x.args[0], ast.Starred):
+                    at = f"{f.name}:{x.lineno}"
+                    self.assertEqual(len(x.args), 3, at)
+                    zh, _, ja = ({n.id for n in ast.walk(a) if isinstance(n, ast.Name)} - {"n", "name"} for a in x.args)
+                    self.assertEqual(zh, ja, at)
+                    self.assertFalse(re.search("[這們沒還嗎說讓會應當]", "".join(c.value for c in ast.walk(x.args[2]) if isinstance(c, ast.Constant) and isinstance(c.value, str))), at)
+
+
 class Pick(unittest.TestCase):
     OPT = ["自動、根據需求調整回覆", "全天候貼心協助、4 Hydrogen", "深入分析、4 Neon", "程式編寫與複雜任務、4 Carbon"]
 
@@ -437,6 +489,25 @@ class Pick(unittest.TestCase):
         files, err = self.choose("Carbon", "Neon 高")
         self.assertIsInstance(err, Unavailable)
         self.assertEqual(files["misses.json"], {"Carbon": 1})
+
+    def test_slow_effort_menu_is_reopened(self):
+        opts = [mock.Mock() for _ in range(3)]
+        ui = mock.MagicMock()
+        ui.label.side_effect = lambda b: dict(zip(map(id, opts), ("低", "中等", "高"))).get(id(b), "x")
+        for fails, want in ((1, "中等"), (2, Busy)):
+            tries = [DeskError("等不到：思考程度選單")] * fails + [opts] * 3
+            opened = []
+            with mock.patch.object(core, "_effort_options", side_effect=tries), mock.patch.object(core, "_current", lambda _: "Neon"), \
+                 mock.patch.object(core, "_open_menu", lambda _: opened.append(1) or ([mock.Mock()], mock.Mock())), mock.patch.object(core, "_close_menu"), \
+                 mock.patch.object(core, "_none_seen", lambda *a, **k: False), mock.patch.object(core.time, "sleep"), \
+                 mock.patch.object(core, "_load", lambda n, d: d), mock.patch.object(core, "_save"):
+                ui.attr.side_effect = lambda b, _: b is opts[1]
+                if want is Busy:
+                    with self.assertRaises(Busy):
+                        core.select_effort(ui, "medium")
+                else:
+                    self.assertEqual(core.select_effort(ui, "medium"), want)
+                self.assertEqual(len(opened), 2)
 
     def test_tier_only_from_known_usable(self):
         ok = {"4 Hydrogen": True, "4 Neon": True, "4 Carbon": False}
@@ -512,7 +583,7 @@ class Jobs(unittest.TestCase):
             return check
         with mock.patch.object(core, "UI", return_value=ui), mock.patch.object(core, "_row", lambda *_: True), \
                 mock.patch.object(core, "_draft", return_value=None), mock.patch.object(core, "open_composer"), \
-                mock.patch.object(core, "attach"), mock.patch.object(core, "submit", lambda _ui, p, at_desk=False: built.append(p)), \
+                mock.patch.object(core, "attach"), mock.patch.object(core, "submit", lambda _ui, p, at_desk=False, track=None: built.append(p)), \
                 mock.patch.object(core, "_chat_id", side_effect=DeskError("抓不到") if chat_fails else lambda _ui: f"new-{len(built)}"), \
                 mock.patch.object(core.files, "ROOT", Path(self.t.name) / "stage"), mock.patch.object(core, "_guard", guard), \
                 mock.patch.object(core, "_not_ready", side_effect=not_ready or (lambda idle: None)), \
@@ -1034,6 +1105,108 @@ class HereOnly(unittest.TestCase):
             self.assertNotIn("別的專案", str(c.exception))
             with self.assertRaises(UsageError):
                 core.find_job(pending=True)
+
+
+class Consent(unittest.TestCase):
+    def run_submit(self, after, pages=2, **more):
+        ui, box, left = mock.MagicMock(), {"v": ""}, [pages]
+        ui.active.return_value = True
+        ui.set.side_effect = lambda e, k, v: box.update(v=v) or 0
+        ui.wait.side_effect = lambda fn, *a, **k: fn()
+        ui.attr.side_effect = lambda e, k: box["v"] if k == "AXValue" else True
+        ui.by_id.side_effect = lambda i: mock.sentinel.send if i == "send_button" else None
+        def consent(_):
+            left[0] -= 1
+            if left[0] < 0 and after is None:
+                box["v"] = ""
+            return left[0] >= 0
+        said = []
+        with mock.patch.object(core, "_consent", consent), mock.patch.object(core, "_textarea", lambda _: mock.sentinel.ta), mock.patch.object(core, "media", return_value={}), \
+             mock.patch.object(core, "_mark_draft") as mark, mock.patch.object(core.time, "sleep"), mock.patch.object(ax, "screen_locked", return_value=False), \
+             mock.patch.object(core.time, "monotonic", side_effect=itertools.count(0, 1).__next__):
+            try:
+                core.submit(ui, "hi", at_desk=True, track={"log": said.append, **more})
+                err = None
+            except DeskError as e:
+                err = e
+        return err, ui, box["v"], said, mark
+
+    def test_accepted_goes_on_without_sending_again(self):
+        err, ui, _, said, mark = self.run_submit(None)
+        self.assertIsNone(err)
+        self.assertEqual(ui.press.call_count, 1)
+        self.assertEqual(len(said), 1)
+        mark.assert_called_with(None)
+
+    def test_declined_leaves_plain_text(self):
+        err, ui, value, _, _ = self.run_submit("hi")
+        self.assertIsInstance(err, errors.Declined)
+        self.assertEqual((err.code, ui.press.call_count, value), (5, 1, ""))
+
+    def test_gives_up_when_nobody_answers(self):
+        err, ui, value, _, mark = self.run_submit("hi", pages=5000)
+        self.assertIsInstance(err, NotReady)
+        self.assertEqual((ui.press.call_count, value), (1, "hi"))
+        mark.assert_called_once_with("hi")
+
+    def test_nobody_there_reports_at_once(self):
+        err, _, _, _, _ = self.run_submit("hi", pages=3, consent_wait=0)
+        self.assertIsInstance(err, NotReady)
+
+    def test_found_by_geminis_own_text(self):
+        ui = mock.MagicMock()
+        ui.label.side_effect = lambda e: e
+        ui.all.side_effect = lambda pred: [e for e in ("新對話", "Hand off tasks to Gemini") if pred(e)]
+        with mock.patch.object(core, "names", return_value={"將任務交給 Gemini", "Hand off tasks to Gemini"}):
+            self.assertTrue(core._consent(ui))
+        with mock.patch.object(core, "names", return_value=set()):
+            self.assertFalse(core._consent(ui))
+
+
+class HistoryOff(unittest.TestCase):
+    def test_stops_before_sending(self):
+        for task in (True, False):
+            for off in (True, False):
+                ui = mock.MagicMock()
+                ui.button.side_effect = lambda n: mock.sentinel.b if off or "new" in n else None
+                table = {"SIDEBAR_NEW_CHAT_TITLE": {"new"}}
+                with mock.patch.object(core, "names", lambda *k: table.get(k[0], {"history"})), mock.patch.object(core, "_hands_off"), mock.patch.object(core.time, "sleep"):
+                    if off:
+                        with self.assertRaises(errors.HistoryOff) as e:
+                            core.open_composer(ui, task)
+                        self.assertEqual((e.exception.code, e.exception.reason, ui.press.call_count), (3, "history_off", 0))
+                    else:
+                        core.open_composer(ui, task)
+                        self.assertEqual(ui.press.call_count, 2)
+
+
+class Refusals(unittest.TestCase):
+    SEEN = ("我只是個語言模型，這件事幫不上忙。", "我只是個語言模型，沒有必要的相關資訊或能力，所以幫不上忙。", "我是語言模型，這件事超出我的能力範圍了。",
+            "我只是文字型 AI，這件事無法幫忙。", "我只是個語言模型，對這個內容無法了解或回應，所以無法幫上忙。",
+            "I'm just a language model, so I can't help you with that.", "I'm a text-based AI and that is outside of my capabilities.",
+            "私は言語モデルとして設計されているため、お手伝いできません。")
+    ANSWERS = ("台灣最高的山是玉山主峰，海拔高度為 3,952 公尺。", "我是 Google 訓練的大型語言模型。", "大型語言模型是用大量文字訓練出來的系統。", "這個函式無法處理空字串。",
+               "I'm a large language model, trained by Google.", "You can't call this function twice.", "", None,
+               "語言模型無法保證每次輸出相同。" + "如果需要固定的結果，可以把溫度調到零，並固定亂數種子與版本。" * 6)
+
+    def test_told_apart_from_answers(self):
+        for t in self.SEEN:
+            self.assertTrue(core.refused(t), t)
+        for t in self.ANSWERS:
+            self.assertFalse(core.refused(t), t)
+
+    def test_exit_code(self):
+        for extra, code in (({}, 8), ({"created": ["a.txt"]}, 0)):
+            res = {"status": "ok", "reply": self.SEEN[0], **extra}
+            self.assertEqual(core._media_code({"reply": self.SEEN[0]}, res), code)
+            self.assertEqual((res["status"], "error" in res), ("refused", True) if code else ("ok", False))
+            self.assertEqual(res["reply"], self.SEEN[0])
+        with mock.patch.object(core, "refused", side_effect=AssertionError):
+            self.assertEqual(core._media_code({"reply": "x", "attachments": {"images": 1, "files": 0, "audio": 0, "fetched": {}}, "id": "a"}, {"job": "a"}), 7)
+
+    def test_mcp_says_ask_again(self):
+        from gemcue import mcp
+        self.assertIn("task", mcp._next("gemcue_send", 8, {"status": "refused", "job": "a", "sent": True}))
 
 
 class ReadmeExamples(unittest.TestCase):
@@ -1907,6 +2080,7 @@ class LockedWhileSending(unittest.TestCase):
         ui = mock.MagicMock()
         ui.wait.side_effect = core.Locked("螢幕鎖定中")
         ui.active.return_value, ui.attr.return_value = False, ""
+        ui.button.side_effect = [mock.sentinel.new_chat, None]
         with self.assertRaises(core.Locked):
             core.open_composer(ui, True, at_desk=True)
 
@@ -1976,6 +2150,8 @@ class SweepGemini:
 
     def button(self, labels, root=None):
         self.op("button"); self.main()
+        if "OFF" in labels:
+            return None
         return self.E("AXButton", "b", "x")
 
     def by_id(self, i, root=None):
@@ -2080,7 +2256,7 @@ class LockSweep(unittest.TestCase):
         for p in (mock.patch.object(core, "STATE", root / "state"), mock.patch.object(files, "ROOT", root / "stage"),
                   mock.patch.object(core.time, "sleep", lambda x: self.clk.__setitem__(0, self.clk[0] + x)),
                   mock.patch.object(core.time, "monotonic", lambda: self.clk[0]), mock.patch.object(core.time, "time", lambda: self.clk[0]),
-                  mock.patch.object(core, "_awake"), mock.patch.object(core, "names", lambda *a: {"X"})):
+                  mock.patch.object(core, "_awake"), mock.patch.object(core, "names", lambda *a: {"OFF"} if "_OFF_" in a[0] else {"X"})):
             p.start()
             self.addCleanup(p.stop)
         self.addCleanup(self.t.cleanup)
@@ -2410,25 +2586,32 @@ class Watching(unittest.TestCase):
 
 class Language(unittest.TestCase):
     def test_english_messages_and_docs(self):
-        from gemcue import errors
-        errors.zh.cache_clear()
+        errors.lang.cache_clear()
         try:
             with mock.patch.dict(os.environ, {"GEMCUE_LANG": "en"}):
                 self.assertEqual(errors.T("中", "en"), "en")
                 self.assertTrue(cli.text_of("SKILL.md").startswith("---\nname: gemcue\ndescription: Send work"))
                 self.assertIn("Exit code", cli.text_of("guide.md"))
-            errors.zh.cache_clear()
-            self.assertEqual(errors.T("中", "en"), "中")
-            self.assertIn("結束碼", cli.text_of("guide.md"))
+            errors.lang.cache_clear()
+            with mock.patch.dict(os.environ, {"GEMCUE_LANG": "zh"}):
+                self.assertEqual(errors.T("中", "en"), "中")
+                self.assertIn("結束碼", cli.text_of("guide.md"))
         finally:
-            errors.zh.cache_clear()
+            errors.lang.cache_clear()
 
     def test_skill_files_match(self):
         base = Path(cli.__file__).parent
-        zh_s, en_s = (base / "SKILL.md").read_text(), (base / "SKILL.en.md").read_text()
-        self.assertEqual(zh_s.split("\n")[1], en_s.split("\n")[1])
-        count = lambda t: [l.count("#") for l in t.splitlines() if l.startswith("#")]
-        self.assertEqual(count((base / "guide.md").read_text()), count((base / "guide.en.md").read_text()))
+        count = lambda t: [l.count("#") for l in t.splitlines() if re.match("#+ ", l)]
+        rows = lambda t: [l.split()[1] for l in t.splitlines() if re.match(r"\| (\d+|`\w+`) ", l)]
+        for name in ("SKILL", "guide", "AGENTS"):
+            zh_t, en_t, ja_t = ((base / f"{name}{x}.md").read_text(encoding="utf-8") for x in ("", ".en", ".ja"))
+            for other in (en_t, ja_t):
+                self.assertEqual(count(zh_t), count(other), name)
+                self.assertEqual(rows(zh_t), rows(other), name)
+            fields = lambda t: set(re.findall(r"`(--[a-z-]+|[a-z]+_[a-z_]+)[^`]*`", t))
+            self.assertEqual(fields(en_t), fields(ja_t), name)
+            if name == "SKILL":
+                self.assertEqual(len({t.split("\n")[1] for t in (zh_t, en_t, ja_t)}), 1)
 
 
 class Skill(unittest.TestCase):
@@ -2460,7 +2643,7 @@ class Words(unittest.TestCase):
         from gemcue import card
         from gemcue import words
         size = lambda s: sum(1 if c.isascii() else 2 for c in s)
-        pieces = lambda t: re.findall(r"[A-Za-z0-9\u00a0~/.\"]+ ?|..?", t)
+        pieces = lambda t, locale="": re.findall(r"[A-Za-z0-9\u00a0~/.\"]+ ?|..?", t)
         patch = mock.patch.object(words, "pieces", pieces)
         patch.start()
         self.addCleanup(patch.stop)

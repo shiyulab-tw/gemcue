@@ -2,6 +2,20 @@
 
 All notable changes to gemcue are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.1]
+
+### Added
+
+- Japanese for the menu bar app, the permission card, command messages, help and agent rules.
+- Exit code 8 when Gemini replies with a stock refusal instead of an answer, with advice on what to try next.
+- Language setting: right-click the menu bar icon and choose Language, or run `gemcue config --lang zh|en|ja|auto`.
+
+### Fixed
+
+- First setup on an account that has never used Task mode: gemcue now waits while you read Google's notice instead of stopping with an unrelated error.
+- When Gemini History is off, gemcue says so before sending anything.
+- A slow thinking level menu no longer fails the job; the menu is opened again, and the job queues if it still does not appear.
+
 ## [0.1.0]
 
 ### Added

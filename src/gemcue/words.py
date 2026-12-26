@@ -32,9 +32,9 @@ def pieces(text, locale="zh_TW"):
     return out
 
 
-def wrap(text, width, measure):
+def wrap(text, width, measure, locale="zh_TW"):
     lines, line = [], ""
-    for piece in (p for part in pieces(text) for p in re.split("(?<= )", part)):
+    for piece in (p for part in pieces(text, locale) for p in re.split("(?<= )", part)):
         for bit in [piece] if measure(piece.rstrip()) <= width else piece:
             if line and measure((line + bit).rstrip()) > width:
                 lines.append(line.rstrip())

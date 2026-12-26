@@ -22,7 +22,8 @@ def pause(on=True):
 def check():
     if paused():
         raise Paused(T("使用者暫停了 gemcue，這一件沒有送出。不要重試，也不要自己恢復，先問使用者",
-                       "The user paused gemcue; this job was not sent. Do not retry or resume it yourself; ask the user first"))
+                       "The user paused gemcue; this job was not sent. Do not retry or resume it yourself; ask the user first",
+                       "ユーザーが gemcue を一時停止しています。このジョブは送信していません。再試行も再開もせず、先にユーザーに確認してください"))
 
 
 @contextmanager

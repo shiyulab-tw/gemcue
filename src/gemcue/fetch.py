@@ -128,7 +128,7 @@ def ready_dest(dest):
         probe.write_bytes(b"")
         probe.unlink()
     except OSError as e:
-        raise UsageError(T(f"存不進 {dest}：{e}。用 --dir 換一個資料夾", f"Cannot write to {dest}: {e}. Pick another folder with --dir"))
+        raise UsageError(T(f"存不進 {dest}：{e}。用 --dir 換一個資料夾", f"Cannot write to {dest}: {e}. Pick another folder with --dir", f"{dest} に保存できません：{e}。--dir で別のフォルダを指定してください"))
 
 
 def move(src, dest, stem):
@@ -189,7 +189,7 @@ class Grab:
                 self.ids = b
                 return b
             a = b
-        raise DeskError(T("對話裡的圖還在載入，沒有取。等一下再跑一次", "Images in the chat are still loading; nothing fetched. Run again shortly"))
+        raise DeskError(T("對話裡的圖還在載入，沒有取。等一下再跑一次", "Images in the chat are still loading; nothing fetched. Run again shortly", "チャットの画像を読み込み中のため、取得していません。少し待ってからもう一度実行してください"))
 
     def bar(self):
         ui = self.ui
@@ -213,10 +213,10 @@ class Grab:
                 self.scroll(v)
             cs = self.cards()
             if self.ids is not None and [self.ui.ident(c) or "" for c in cs] != self.ids:
-                raise DeskError(T("捲動後對話裡的圖跟剛才數的不一樣，沒有取，不猜", "After scrolling, the images in the chat differ from the count; nothing fetched rather than guessing"))
+                raise DeskError(T("捲動後對話裡的圖跟剛才數的不一樣，沒有取，不猜", "After scrolling, the images in the chat differ from the count; nothing fetched rather than guessing", "スクロール後の画像が先ほど数えたものと一致しないため、推測で進めず、取得していません"))
             if k < len(cs) and self.frame(cs[k])[3] > 0:
                 return cs[k]
-        raise DeskError(T("找不到這張圖的卡片，可能捲不進畫面", "Could not bring this image card into view"))
+        raise DeskError(T("找不到這張圖的卡片，可能捲不進畫面", "Could not bring this image card into view", "この画像のカードを画面に表示できませんでした"))
 
     def near(self, pred, depth=9):
         ui = self.ui
@@ -253,30 +253,33 @@ class Grab:
 
     def clear(self):
         if self.popups():
-            raise DeskError(T("Gemini 已經有選單開著，沒有動它。請使用者在 Gemini 按 Esc 收掉再試", "Gemini already has a menu open; left it alone. Ask the user to press Esc in Gemini, then try again"))
+            raise DeskError(T("Gemini 已經有選單開著，沒有動它。請使用者在 Gemini 按 Esc 收掉再試", "Gemini already has a menu open; left it alone. Ask the user to press Esc in Gemini, then try again",
+                              "Gemini でメニューが開いているため、操作していません。ユーザーに Gemini で Esc を押してもらってから、もう一度実行してください"))
         if self.panel() is not None:
-            raise DeskError(T("Gemini 已經有存檔視窗開著，沒有動它。請使用者先處理那個視窗再試", "Gemini already has a save panel open; left it alone. Ask the user to deal with it, then try again"))
+            raise DeskError(T("Gemini 已經有存檔視窗開著，沒有動它。請使用者先處理那個視窗再試", "Gemini already has a save panel open; left it alone. Ask the user to deal with it, then try again",
+                              "Gemini で保存ダイアログが開いているため、操作していません。ユーザーに先に閉じてもらってから、もう一度実行してください"))
         if self.editing() is not None:
-            raise DeskError(T("Gemini 的圖片編輯畫面開著，沒有動它。請使用者先關掉再試", "Gemini's image editor is open; left it alone. Ask the user to close it, then try again"))
+            raise DeskError(T("Gemini 的圖片編輯畫面開著，沒有動它。請使用者先關掉再試", "Gemini's image editor is open; left it alone. Ask the user to close it, then try again",
+                              "Gemini の画像編集画面が開いているため、操作していません。ユーザーに閉じてもらってから、もう一度実行してください"))
 
     def edit(self, card):
         if self.editing() is not None:
-            raise DeskError(T("上一張的編輯畫面還開著，沒有繼續", "The previous image's editor is still open; stopped"))
+            raise DeskError(T("上一張的編輯畫面還開著，沒有繼續", "The previous image's editor is still open; stopped", "前の画像の編集画面がまだ開いているため、止めました"))
         names = self.A.AXUIElementCopyActionNames(card, None)[1] or []
         a = next((n for n in names if any(x in n for x in EDIT)), None)
         if a is None:
-            raise DeskError(T("圖卡上沒有「編輯圖片」，Gemini 可能改了介面", "The image card has no Edit image action; Gemini may have changed"))
+            raise DeskError(T("圖卡上沒有「編輯圖片」，Gemini 可能改了介面", "The image card has no Edit image action; Gemini may have changed", "画像カードに「画像を編集」がありません。Gemini の画面が変わった可能性があります"))
         self.act(card, a)
-        self.ui.wait(self.editing, 8, T("編輯畫面", "image editor"))
+        self.ui.wait(self.editing, 8, T("編輯畫面", "image editor", "編集画面"))
         time.sleep(SETTLE)
-        return self.ui.wait(self.editing, 3, T("編輯畫面", "image editor"))
+        return self.ui.wait(self.editing, 3, T("編輯畫面", "image editor", "編集画面"))
 
     def download(self, more):
         ui = self.ui
         for gap in (0,) + RETRY:
             if gap:
                 if self.popups():
-                    raise DeskError(T("按了「下載」後畫面跟預期不一樣，沒有再試", "The screen changed unexpectedly after pressing Download; did not retry"))
+                    raise DeskError(T("按了「下載」後畫面跟預期不一樣，沒有再試", "The screen changed unexpectedly after pressing Download; did not retry", "「ダウンロード」を押した後の画面が想定と異なるため、再試行していません"))
                 end = time.monotonic() + gap
                 while time.monotonic() < end:
                     p = self.panel()
@@ -285,12 +288,12 @@ class Grab:
                         return p
                     time.sleep(0.3)
             if self.panel() is not None:
-                raise DeskError(T("按「下載」前已經有存檔視窗，沒有動它", "A save panel was already open before pressing Download; left it alone"))
+                raise DeskError(T("按「下載」前已經有存檔視窗，沒有動它", "A save panel was already open before pressing Download; left it alone", "「ダウンロード」を押す前から保存ダイアログが開いていたため、操作していません"))
             self.opening = True
             with short_wait(self.A, more):
                 self.act(more, "AXPress")
             try:
-                m, items = ui.wait(lambda: (lambda r: r if r[0] is not None else None)(self.menu() if self.popups() else (None, [])), 5, T("「更多選項」選單", "More options menu"), every=0.01)
+                m, items = ui.wait(lambda: (lambda r: r if r[0] is not None else None)(self.menu() if self.popups() else (None, [])), 5, T("「更多選項」選單", "More options menu", "「その他のオプション」メニュー"), every=0.01)
             except DeskError:
                 self.opening = False
                 continue
@@ -298,10 +301,11 @@ class Grab:
             self.seen = {"items": labels, "selected": [ui.label(i) for i in ui.attr(m, "AXSelectedChildren") or []]}
             if any(w in x.lower() for x in labels for w in DELETE):
                 raise DeskError(T(f"Gemini 的圖片選單多了刪除類的項目，怕誤刪，沒有存。請使用者自己在 Gemini 存這張圖，並回報 gemcue：{sep_join(labels)}",
-                                  f"Gemini's image menu now has a delete item; stopped to avoid deleting by accident and saved nothing. Ask the user to save the image in Gemini and report it to gemcue: {sep_join(labels)}"))
+                                  f"Gemini's image menu now has a delete item; stopped to avoid deleting by accident and saved nothing. Ask the user to save the image in Gemini and report it to gemcue: {sep_join(labels)}",
+                                  f"Gemini の画像メニューに削除の項目が増えています。誤って削除しないよう、保存せずに止めました。ユーザーに Gemini でこの画像を保存してもらい、gemcue に報告してください：{sep_join(labels)}"))
             dl = [i for i, x in zip(items, labels) if x in DOWNLOAD]
             if len(dl) != 1:
-                raise DeskError(T(f"選單裡沒有唯一的「下載」：{sep_join(labels)}", f"The menu has no single Download item: {sep_join(labels)}"))
+                raise DeskError(T(f"選單裡沒有唯一的「下載」：{sep_join(labels)}", f"The menu has no single Download item: {sep_join(labels)}", f"メニューの「ダウンロード」を 1 つに特定できません：{sep_join(labels)}"))
             self.mine, self.pressed = True, time.monotonic()
             err = self.act(dl[0], "AXPress")
             self.opening = False
@@ -312,7 +316,8 @@ class Grab:
                     self.pressed = None
                     return p
                 time.sleep(0.3)
-        raise DeskError(T("試了 3 次都沒有出現存檔視窗（選單可能被點掉，或 Gemini 一直沒回應）", "Tried 3 times but no save panel appeared (the menu may have been clicked away, or Gemini did not respond)"))
+        raise DeskError(T("試了 3 次都沒有出現存檔視窗（選單可能被點掉，或 Gemini 一直沒回應）", "Tried 3 times but no save panel appeared (the menu may have been clicked away, or Gemini did not respond)",
+                          "3 回試しましたが、保存ダイアログが現れませんでした（メニューが閉じられたか、Gemini が反応していない可能性があります）"))
 
     def save(self, card, name, ok=lambda: True, home=None):
         ui = self.ui
@@ -324,16 +329,17 @@ class Grab:
         field = ui.find(p, lambda e: ui.ident(e) == "saveAsNameTextField", limit=1)
         okb = ui.find(p, lambda e: ui.ident(e) == "OKButton", limit=1)
         if not field or not okb or not where:
-            raise DeskError(T("存檔視窗跟預期不一樣，沒有存", "The save panel looks different than expected; nothing saved"))
+            raise DeskError(T("存檔視窗跟預期不一樣，沒有存", "The save panel looks different than expected; nothing saved", "保存ダイアログが想定と異なるため、保存していません"))
         here = ui.attr(where[0], "AXValue") or ""
         to = folders(home).get(here)
         if to is None:
             raise DeskError(T(f"存檔視窗停在「{here}」，不是家目錄、下載項目、桌面或文件，沒有存。請使用者在 Gemini 存一次圖、把位置換回下載項目，再跑一次",
-                              f"The save panel is set to \"{here}\", not the home, Downloads, Desktop or Documents folder; nothing saved. Ask the user to save one image in Gemini to Downloads, then run again"))
+                              f"The save panel is set to \"{here}\", not the home, Downloads, Desktop or Documents folder; nothing saved. Ask the user to save one image in Gemini to Downloads, then run again",
+                              f"保存ダイアログの場所が「{here}」で、ホーム、ダウンロード、デスクトップ、書類のいずれでもないため、保存していません。ユーザーに Gemini で画像を 1 枚「ダウンロード」に保存してもらってから、もう一度実行してください"))
         ext = Path(ui.attr(field[0], "AXValue") or "").suffix or ".jpeg"
         ui.set(field[0], "AXValue", name + ext)
         self.saving = (to, name)
-        ui.press(okb[0], T("儲存", "Save"))
+        ui.press(okb[0], T("儲存", "Save", "保存"))
         end = time.monotonic() + 6
         while time.monotonic() < end:
             p = self.panel()
@@ -341,9 +347,9 @@ class Grab:
                 self.mine, self.pressed = False, None
                 return to, name
             if ui.find(p, lambda e: ui.role(e) == "AXButton" and ui.label(e) in REPLACE, limit=1):
-                raise DeskError(T(f"已經有同名檔案 {name}{ext}，沒有取代", f"A file named {name}{ext} already exists; did not replace it"))
+                raise DeskError(T(f"已經有同名檔案 {name}{ext}，沒有取代", f"A file named {name}{ext} already exists; did not replace it", f"同じ名前のファイル {name}{ext} があるため、置き換えていません"))
             time.sleep(0.3)
-        raise DeskError(T("按了儲存，存檔視窗卻沒有關", "Pressed Save but the save panel did not close"))
+        raise DeskError(T("按了儲存，存檔視窗卻沒有關", "Pressed Save but the save panel did not close", "保存を押しましたが、保存ダイアログが閉じませんでした"))
 
     def tidy(self):
         ui, errs = self.ui, []
@@ -364,7 +370,7 @@ class Grab:
             end = max(time.monotonic() + 3, (self.pressed or 0) + PANEL_WAIT)
             wait = p is None and self.mine and not self.saving
             if wait and self.pressed:
-                self.say(T("等 Gemini 的存檔視窗出來再收", "Waiting for Gemini's save panel to appear so it can be closed"))
+                self.say(T("等 Gemini 的存檔視窗出來再收", "Waiting for Gemini's save panel to appear so it can be closed", "Gemini の保存ダイアログが現れるのを待って閉じます"))
             while wait and p is None and time.monotonic() < end:
                 time.sleep(0.2)
                 p = self.panel()
@@ -372,7 +378,7 @@ class Grab:
                 self.mine, self.pressed = False, None
             if p is not None and self.mine:
                 for b in ui.find(p, lambda e: ui.role(e) == "AXButton" and ui.label(e) in CANCEL):
-                    ui.press(b, T("取消", "Cancel"))
+                    ui.press(b, T("取消", "Cancel", "キャンセル"))
                     time.sleep(0.6)
                     if self.panel() is None:
                         break
@@ -388,7 +394,7 @@ class Grab:
             end = time.monotonic() + 4
             while self.editing() is not None:
                 if time.monotonic() > end:
-                    raise DeskError(T("編輯畫面關不掉。請使用者在 Gemini 關掉圖片編輯畫面", "Could not close the image editor. Ask the user to close it in Gemini"))
+                    raise DeskError(T("編輯畫面關不掉。請使用者在 Gemini 關掉圖片編輯畫面", "Could not close the image editor. Ask the user to close it in Gemini", "編集画面を閉じられません。ユーザーに Gemini で画像編集画面を閉じてもらってください"))
                 time.sleep(0.3)
 
         for fn in (menu, panel, editor):
@@ -417,9 +423,10 @@ def wait_idle(queue, log, idle):
         if not screen_locked() and idle() >= IDLE:
             return
         if time.monotonic() >= end:
-            raise Busy(T(f"等了 {int(queue)} 秒，使用者一直在用電腦，沒有取圖。之後再跑一次 gemcue fetch", f"Waited {int(queue)} seconds but the user kept using the computer; no images fetched. Run gemcue fetch again later"))
+            raise Busy(T(f"等了 {int(queue)} 秒，使用者一直在用電腦，沒有取圖。之後再跑一次 gemcue fetch", f"Waited {int(queue)} seconds but the user kept using the computer; no images fetched. Run gemcue fetch again later",
+                         f"{int(queue)} 秒待ちましたが、ユーザーがパソコンを使い続けていたため、画像を取得していません。後でもう一度 gemcue fetch を実行してください"))
         if not said:
-            log(T(f"等使用者打字停 {IDLE} 秒再取圖（取圖時鍵盤會被 Gemini 借走約 0.4 秒）", f"Waiting for a {IDLE}-second pause in typing (fetching takes the keyboard for about 0.4 seconds)"))
+            log(T(f"等使用者打字停 {IDLE} 秒再取圖（取圖時鍵盤會被 Gemini 借走約 0.4 秒）", f"Waiting for a {IDLE}-second pause in typing (fetching takes the keyboard for about 0.4 seconds)", f"入力が {IDLE} 秒止まるのを待っています（取得時に、キーボードを約 0.4 秒借ります）"))
             said = True
         time.sleep(0.2)
 
@@ -428,9 +435,12 @@ def _same(a, b):
     return all(a.get(k) == b.get(k) for k in ("pending", "attachments", "media_before", "chat"))
 
 
-WATCHING = ("使用者正在看 Gemini，先停。直接再跑一次會接著取，存好的不重存", "The user is looking at Gemini; stopping. Run the same command again to continue; saved images are kept")
-BUDGET = ("到了這次的時間上限（{gap} 秒），先停。直接再跑一次會接著取，存好的不重存", "Reached this call's time limit ({gap} seconds); stopping. Run it again to continue; saved images are kept")
-TYPING = ("使用者一直在打字或用滑鼠，排隊 {gap} 秒都沒有空檔，先停。直接再跑一次會接著取，存好的不重存", "The user kept typing or clicking and there was no pause within the {gap}-second queue; stopping. Run the same command again to continue; saved images are kept")
+WATCHING = ("使用者正在看 Gemini，先停。直接再跑一次會接著取，存好的不重存", "The user is looking at Gemini; stopping. Run the same command again to continue; saved images are kept",
+            "ユーザーが Gemini を見ているため、止めました。同じコマンドをもう一度実行すると続きから取得し、保存済みの画像は飛ばします")
+BUDGET = ("到了這次的時間上限（{gap} 秒），先停。直接再跑一次會接著取，存好的不重存", "Reached this call's time limit ({gap} seconds); stopping. Run it again to continue; saved images are kept",
+          "今回の時間の上限（{gap} 秒）に達したため、止めました。もう一度実行すると続きから取得し、保存済みの画像は飛ばします")
+TYPING = ("使用者一直在打字或用滑鼠，排隊 {gap} 秒都沒有空檔，先停。直接再跑一次會接著取，存好的不重存", "The user kept typing or clicking and there was no pause within the {gap}-second queue; stopping. Run the same command again to continue; saved images are kept",
+          "ユーザーの入力やマウス操作が続き、{gap} 秒の順番待ちの間に手が空きませんでした。いったん止めました。もう一度実行すると続きから取得し、保存済みの画像は飛ばします")
 
 
 def fetch(jid=None, dest=None, queue=600, log=lambda m: None, grab=Grab, idle=None, mouse=None, budget=None):
@@ -443,11 +453,12 @@ def fetch(jid=None, dest=None, queue=600, log=lambda m: None, grab=Grab, idle=No
     st = core.find_job(jid)
     jid = st["id"]
     if st["pending"]:
-        raise UsageError(T(f"{jid} 還沒收回結果，先用 gemcue wait --job {jid}", f"{jid} has not been collected yet; use gemcue wait --job {jid} first"))
+        raise UsageError(T(f"{jid} 還沒收回結果，先用 gemcue wait --job {jid}", f"{jid} has not been collected yet; use gemcue wait --job {jid} first", f"{jid} はまだ受け取っていません。先に gemcue wait --job {jid} を使ってください"))
     att = st.get("attachments") or {}
     new = att.get("images")
     if new is None and att:
-        raise UsageError(T(f"{jid} 沒能數到新增幾張圖，分不出哪幾張是這一件的，沒有取。請使用者到 Gemini 這件的對話裡存", f"Could not count how many images {jid} added, so its images cannot be told apart; nothing fetched. Ask the user to save them from this job's chat in Gemini"))
+        raise UsageError(T(f"{jid} 沒能數到新增幾張圖，分不出哪幾張是這一件的，沒有取。請使用者到 Gemini 這件的對話裡存", f"Could not count how many images {jid} added, so its images cannot be told apart; nothing fetched. Ask the user to save them from this job's chat in Gemini",
+                           f"{jid} で増えた画像の数を数えられず、どれがこのジョブの画像か判別できないため、取得していません。ユーザーに Gemini でこのジョブのチャットから保存してもらってください"))
     got = {k: v for k, v in (att.get("saved") or {}).items() if Path(v["path"]).is_file()}
     if new and new - len(got) - att.get("stuck", 0) > 0:
         dest = Path(dest or Path(st.get("folder") or st["cwd"]) / f"gemcue-{jid}").expanduser().absolute()
@@ -457,20 +468,21 @@ def fetch(jid=None, dest=None, queue=600, log=lambda m: None, grab=Grab, idle=No
         wait_idle(queue, log, idle)
         with core.lock(max(1.0, deadline - time.monotonic())):
             if not _same(core.load_job(jid) or {}, st):
-                raise Busy(T(f"{jid} 在等的時候被接續或改動了，沒有取。等它收回後再跑一次", f"{jid} was continued or changed while waiting; nothing fetched. Run again after it is collected"))
+                raise Busy(T(f"{jid} 在等的時候被接續或改動了，沒有取。等它收回後再跑一次", f"{jid} was continued or changed while waiting; nothing fetched. Run again after it is collected", f"待っている間に {jid} が続行または変更されたため、取得していません。受け取った後にもう一度実行してください"))
             total = expected_total(st)
             if total is None:
-                raise DeskError(T("同一個對話後面還有別件，張數不知道，分不出哪幾張是這一件的，沒有取", "A later job uses the same chat and its image count is unknown, so this job's images cannot be told apart; nothing fetched"))
+                raise DeskError(T("同一個對話後面還有別件，張數不知道，分不出哪幾張是這一件的，沒有取", "A later job uses the same chat and its image count is unknown, so this job's images cannot be told apart; nothing fetched", "同じチャットに後続のジョブがあり、画像の数が分からず、どれがこのジョブの画像か判別できないため、取得していません"))
             ui = core.UI()
             core._go(ui, st)
             if ui.active():
-                raise Busy(T("使用者正在用 Gemini，沒有動它", "The user is using Gemini; left it alone"))
+                raise Busy(T("使用者正在用 Gemini，沒有動它", "The user is using Gemini; left it alone", "ユーザーが Gemini を使用中のため、操作していません"))
             time.sleep(1.0)
             g = grab(ui)
             g.clear()
             p = plan(g.idents(), st["media_before"]["images"], new, total)
             if p is None:
-                raise DeskError(T("對話裡的圖跟記錄的張數對不起來（可能被刪掉、還沒載入，或後面又多了），沒有取，不猜", "The images in the chat do not match the recorded counts (deleted, not loaded, or added later); nothing fetched rather than guessing"))
+                raise DeskError(T("對話裡的圖跟記錄的張數對不起來（可能被刪掉、還沒載入，或後面又多了），沒有取，不猜", "The images in the chat do not match the recorded counts (deleted, not loaded, or added later); nothing fetched rather than guessing",
+                                  "チャットの画像が記録した数と一致しません（削除された、読み込み前、または後から増えた可能性があります）。推測で進めず、取得していません"))
             att["stuck"] = sum(n - 1 for _, n, _ in p)
             hashes = {digest(v["path"]): k for k, v in got.items()}
             need = [IDLE]
@@ -495,12 +507,12 @@ def fetch(jid=None, dest=None, queue=600, log=lambda m: None, grab=Grab, idle=No
                 f = settled(stem, t0, where, timeout)
                 if f is None:
                     g.saving = None
-                    raise DeskError(T(f"按了儲存，卻在 {where} 找不到 {stem}", f"Saved, but {stem} is not in {where}"))
+                    raise DeskError(T(f"按了儲存，卻在 {where} 找不到 {stem}", f"Saved, but {stem} is not in {where}", f"保存しましたが、{where} に {stem} が見つかりません"))
                 h = digest(f)
                 if h in hashes:
                     f.unlink(missing_ok=True)
                     g.saving = None
-                    raise DeskError(T("存出來的圖跟這一件已經存的一模一樣，沒有記下，停下來", "The saved image is identical to one already saved for this job; not recorded, stopped"))
+                    raise DeskError(T("存出來的圖跟這一件已經存的一模一樣，沒有記下，停下來", "The saved image is identical to one already saved for this job; not recorded, stopped", "保存した画像が、このジョブで保存済みのものと同じでした。記録せずに止めました"))
                 out = move(f, dest, f"image-{at + 1}")
                 hashes[h] = str(at)
                 got[str(at)] = {"path": str(out), "size": size_of(out), **({"cards_merged": n} if n > 1 else {})}
@@ -508,7 +520,7 @@ def fetch(jid=None, dest=None, queue=600, log=lambda m: None, grab=Grab, idle=No
                 st["attachments"] = att
                 core.save_job(st)
                 g.saving = None
-                log(T(f"存好 {out}", f"Saved {out}"))
+                log(T(f"存好 {out}", f"Saved {out}", f"{out} を保存しました"))
                 return out
 
             err, cur = None, None
@@ -544,9 +556,10 @@ def fetch(jid=None, dest=None, queue=600, log=lambda m: None, grab=Grab, idle=No
                     fewer = plan(g.idents(), st["media_before"]["images"], new, total) is None
                 except Exception as x:
                     fewer = False
-                    log(T(f"存完後沒能重數對話裡的圖，請使用者看一下圖還在不在：{x}", f"Could not recount the images in the chat after saving; ask the user to check they are still there: {x}"))
+                    log(T(f"存完後沒能重數對話裡的圖，請使用者看一下圖還在不在：{x}", f"Could not recount the images in the chat after saving; ask the user to check they are still there: {x}", f"保存後にチャットの画像を数え直せませんでした。画像が残っているか、ユーザーに確認してもらってください：{x}"))
                 if fewer:
-                    note = T("存完後對話裡的圖跟開始時的張數不一樣，請使用者看一下 Gemini 這件的對話，圖有沒有被刪掉", "After saving, the chat no longer has the same number of images. Ask the user to check this job's chat in Gemini for a deleted image")
+                    note = T("存完後對話裡的圖跟開始時的張數不一樣，請使用者看一下 Gemini 這件的對話，圖有沒有被刪掉", "After saving, the chat no longer has the same number of images. Ask the user to check this job's chat in Gemini for a deleted image",
+                             "保存後、チャットの画像の数が開始時と変わっています。画像が削除されていないか、ユーザーに Gemini でこのジョブのチャットを確認してもらってください")
                     log(note)
             except BaseException as e:
                 err = e
@@ -566,9 +579,10 @@ def fetch(jid=None, dest=None, queue=600, log=lambda m: None, grab=Grab, idle=No
                         stay = False
                     left_files = [q for q in Path(sv[0]).iterdir() if q.name.startswith(sv[1])] if Path(sv[0]).is_dir() else []
                     for q in left_files if not stay else [Path(out)]:
-                        print(f"[gemcue] " + T(f"中斷時剛存好的圖沒能搬走，留在 {q}", f"An image saved just before the interruption could not be moved; it is at {q}"), file=sys.stderr, flush=True)
+                        print(f"[gemcue] " + T(f"中斷時剛存好的圖沒能搬走，留在 {q}", f"An image saved just before the interruption could not be moved; it is at {q}", f"中断の直前に保存した画像を移動できませんでした。{q} にあります"), file=sys.stderr, flush=True)
                 if left:
-                    msg = T("取圖後 Gemini 還有選單沒收掉，鍵盤可能被它接走。請使用者在 Gemini 按 Esc", "A Gemini menu is still open after fetching and may hold the keyboard. Ask the user to press Esc in Gemini")
+                    msg = T("取圖後 Gemini 還有選單沒收掉，鍵盤可能被它接走。請使用者在 Gemini 按 Esc", "A Gemini menu is still open after fetching and may hold the keyboard. Ask the user to press Esc in Gemini",
+                            "取得後も Gemini のメニューが開いたままで、キーボード入力がそちらに入る可能性があります。ユーザーに Gemini で Esc を押してもらってください")
                     if err is None:
                         raise DeskError(msg)
                     print(f"[gemcue] {msg}", file=sys.stderr, flush=True)

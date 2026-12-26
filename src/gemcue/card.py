@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 
-from .errors import T
+from .errors import lang, T
 from .words import wrap
 
 SETTINGS = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
@@ -68,26 +68,45 @@ def open_settings():
 
 def texts(app_path, name):
     where = str(Path(app_path).parent)
-    place = {"/Applications": T("應用程式", "Applications"), "/System/Applications": T("應用程式", "Applications"),
-             "/System/Applications/Utilities": T("應用程式 > 工具程式", "Applications > Utilities"),
+    place = {"/Applications": T("應用程式", "Applications", "アプリケーション"), "/System/Applications": T("應用程式", "Applications", "アプリケーション"),
+             "/System/Applications/Utilities": T("應用程式 > 工具程式", "Applications > Utilities", "アプリケーション > ユーティリティ"),
              }.get(where) or where.replace(str(Path.home()), "~", 1)
     ascii_name, name = name.isascii(), name.replace(" ", "\u00a0")
     n = f" {name} " if ascii_name else name
     from .ax import settings_page
     page = settings_page()
-    return (T("gemcue 需要你授權", "gemcue needs your permission"),
-            ("" if name == "gemcue" else T(f"gemcue 在{n}裡執行，", f"gemcue runs inside {name}. "))
+    return (T("gemcue 需要你授權", "gemcue needs your permission", "gemcue に許可が必要です"),
+            ("" if name == "gemcue" else T(f"gemcue 在{n}裡執行，", f"gemcue runs inside {name}. ", f"gemcue は {name} の中で動いています。"))
             + T(f"「{page}」的清單已經打開。找到{n.rstrip()}，打開右邊的開關。完成後這張卡會自動關閉。",
-                f"The {page} list is open. Find {name} and turn on the switch next to it. This card then closes by itself."),
+                f"The {page} list is open. Find {name} and turn on the switch next to it. This card then closes by itself.",
+                f"「{page}」の一覧を開きました。{name} を見つけて、右側のスイッチをオンにしてください。完了すると自動で閉じます。"),
             T(f"清單裡沒看到？點下方的「+」，從「{place}」加入「{name}」。",
-              f"Not in the list? Click + below the list, open \"{place}\" and choose \"{name}\"."))
+              f"Not in the list? Click + below the list, open \"{place}\" and choose \"{name}\".",
+              f"一覧にない場合は、下の「+」をクリックし、「{place}」から「{name}」を追加してください。"))
+
+
+def face(font, bold=False):
+    from AppKit import NSFont, NSFontCascadeListAttribute, NSFontDescriptor
+    if lang() != "ja":
+        return font
+    first = NSFontDescriptor.fontDescriptorWithName_size_("HiraginoSans-W6" if bold else "HiraginoSans-W4", font.pointSize())
+    return NSFont.fontWithDescriptor_size_(font.fontDescriptor().fontDescriptorByAddingAttributes_({NSFontCascadeListAttribute: [first]}), font.pointSize()) or font
+
+
+def put(field, text):
+    field.setStringValue_(text)
+    if lang() == "ja":
+        a = field.attributedStringValue().mutableCopy()
+        a.addAttribute_value_range_("NSLanguage", "ja", (0, a.length()))
+        field.setAttributedStringValue_(a)
 
 
 def fit(text, width, font):
     from AppKit import NSFontAttributeName
     from Foundation import NSAttributedString
     try:
-        return wrap(text, width - 4, lambda s: NSAttributedString.alloc().initWithString_attributes_(s, {NSFontAttributeName: font}).size().width)
+        return wrap(text, width - 4, lambda s: NSAttributedString.alloc().initWithString_attributes_(s, {NSFontAttributeName: font}).size().width,
+                    "ja" if lang() == "ja" else "zh_TW")
     except Exception:
         return text
 
@@ -104,7 +123,7 @@ def build(app_path, name):
         return NSColor.colorWithSRGBRed_green_blue_alpha_(*(int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)), 1)
 
     title, body, hint = texts(app_path, name)
-    body, hint = fit(body, W - 60, NSFont.systemFontOfSize_(13)), fit(hint, W - 40, NSFont.systemFontOfSize_(12))
+    body, hint = fit(body, W - 60, face(NSFont.systemFontOfSize_(13))), fit(hint, W - 40, face(NSFont.systemFontOfSize_(12)))
     hint_h, body_h = 4 + 15 * max(2, hint.count("\n") + 1), 4 + 16 * max(2, body.count("\n") + 1)
     H = 146 + hint_h + body_h
 
@@ -130,10 +149,11 @@ def build(app_path, name):
     def label(text, x, y, w, h, size, color, bold=False):
         f = NSTextField.labelWithString_(text)
         f.setFrame_(NSMakeRect(x, y, w, h))
-        f.setFont_(NSFont.boldSystemFontOfSize_(size) if bold else NSFont.systemFontOfSize_(size))
+        f.setFont_(face(NSFont.boldSystemFontOfSize_(size) if bold else NSFont.systemFontOfSize_(size), bold))
         f.setTextColor_(rgb(color))
         f.cell().setLineBreakMode_(NSLineBreakByWordWrapping)
         f.cell().setWraps_(True)
+        put(f, text)
         view.addSubview_(f)
         return f
 
@@ -164,7 +184,7 @@ def build(app_path, name):
     dot.layer().setCornerRadius_(3.5)
     dot.layer().setBackgroundColor_(rgb("B9AC92").CGColor())
     view.addSubview_(dot)
-    state = label(T("等待授權中…", "Waiting for access…"), 36, 21, 180, 18, 12, "22302A")
+    state = label(T("等待授權中…", "Waiting for access…", "許可を待っています…"), 36, 21, 180, 18, 12, "22302A")
 
     btn = NSButton.alloc().initWithFrame_(NSMakeRect(W - 176, 15, 156, 30))
     btn.setBordered_(False)
@@ -172,15 +192,15 @@ def build(app_path, name):
     btn.layer().setCornerRadius_(8)
     btn.layer().setBackgroundColor_(rgb("22302A").CGColor())
     btn.setAttributedTitle_(NSAttributedString.alloc().initWithString_attributes_(
-        T("開啟系統設定", "Open System Settings"),
-        {NSFontAttributeName: NSFont.systemFontOfSize_weight_(13, 0.3), NSForegroundColorAttributeName: rgb("F4F1EA")}))
+        T("開啟系統設定", "Open System Settings", "システム設定を開く"),
+        {NSFontAttributeName: face(NSFont.systemFontOfSize_weight_(13, 0.3), True), NSForegroundColorAttributeName: rgb("F4F1EA")}))
     btn.setHidden_(True)
     view.addSubview_(btn)
 
     def done():
-        head.setStringValue_(T("權限已開啟", "Access is on"))
-        text.setStringValue_(T("gemcue 會繼續下一步，2 秒後自動關閉。", "gemcue continues with the next step. This card closes in 2 seconds."))
-        state.setStringValue_(T("完成", "Done"))
+        put(head, T("權限已開啟", "Access is on", "許可されました"))
+        put(text, T("gemcue 會繼續下一步，2 秒後自動關閉。", "gemcue continues with the next step. This card closes in 2 seconds.", "gemcue は次の手順に進みます。2 秒後に閉じます。"))
+        put(state, T("完成", "Done", "完了"))
         dot.layer().setBackgroundColor_(rgb("22302A").CGColor())
         for v in (more, btn, badge):
             v.setHidden_(True)
@@ -233,7 +253,7 @@ def main(app_path):
         if quit_:
             app.terminate_(None)
             return
-        state.setStringValue_(T("系統設定已關閉", "Settings is closed") if closed else T("等待授權中…", "Waiting for access…"))
+        put(state, T("系統設定已關閉", "Settings is closed", "システム設定が閉じられました") if closed else T("等待授權中…", "Waiting for access…", "許可を待っています…"))
         btn.setHidden_(bool(win) or not (closed or now - born > 5))
         if win:
             cx, cy = win[0] + win[2] / 2, win[1] + win[3] / 2

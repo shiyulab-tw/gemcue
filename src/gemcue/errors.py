@@ -1,25 +1,42 @@
+import json
 import os
 from functools import lru_cache
+from pathlib import Path
+
+LANGS = ("zh", "en", "ja")
+CONFIG = Path.home() / "Library/Application Support/gemcue/config.json"
+
+
+def saved_lang():
+    try:
+        v = json.loads(CONFIG.read_text()).get("lang")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return v if v in LANGS else None
 
 
 @lru_cache(maxsize=1)
-def zh():
-    v = os.environ.get("GEMCUE_LANG")
+def lang():
+    v = os.environ.get("GEMCUE_LANG") or saved_lang()
     if not v:
         try:
             from Foundation import NSLocale
             v = str(NSLocale.preferredLanguages()[0])
         except Exception:
             v = os.environ.get("LANG", "en")
-    return v.lower().startswith("zh")
+    return next((x for x in LANGS if v.lower().startswith(x)), "en")
 
 
-def T(zh_text, en_text):
-    return zh_text if zh() else en_text
+def zh():
+    return lang() == "zh"
+
+
+def T(zh_text, en_text, ja_text=None):
+    return {"zh": zh_text, "ja": ja_text or en_text}.get(lang(), en_text)
 
 
 def sep():
-    return "、" if zh() else ", "
+    return ", " if lang() == "en" else "、"
 
 
 
@@ -45,6 +62,10 @@ class NotRunning(NotReady):
     reason = "gemini_not_running"
 
 
+class HistoryOff(NotReady):
+    reason = "history_off"
+
+
 class NoSpare(NotReady):
     reason = "no_spare_chat"
 
@@ -55,6 +76,10 @@ class NeedsInput(DeskError):
 
 class Unavailable(DeskError):
     code = 5
+
+
+class Declined(Unavailable):
+    pass
 
 
 class NoChoice(Unavailable):
@@ -84,6 +109,10 @@ class NeedWindow(Busy):
 
 class Incomplete(DeskError):
     code = 7
+
+
+class Refused(DeskError):
+    code = 8
 
 
 class Timeout(DeskError):

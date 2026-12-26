@@ -31,7 +31,7 @@ It works with the Gemini window behind other windows, minimized or hidden. Keep 
 
 ## Install
 
-You need an Apple silicon Mac with macOS 15 or later, and the Gemini desktop app, signed in. There are two ways to install; pick one:
+You need an Apple silicon Mac with macOS 15 or later, and the Gemini desktop app, signed in. Gemini History must be on; without it, chats are not saved and gemcue cannot get results back. There are two ways to install; pick one:
 
 | Method | Details |
 |---|---|
@@ -44,7 +44,7 @@ When the installer finishes, gemcue opens by itself, its icon appears in the men
 
 1. Turn on access: the Device Control and Data Access page in System Settings (Accessibility on earlier macOS versions) opens by itself, with a small permission card next to it. Turn on gemcue in the list and enter an administrator password if asked. The card closes by itself.
 2. Open Gemini: click **Open Gemini** and sign in. If it is not installed, click **Download Gemini** to get it from the official page.
-3. Create the reserved chats: gemcue does this and the card shows its progress. When asked, click the Gemini window; gemcue then works for about 30 seconds.
+3. Create the reserved chats: gemcue does this and the card shows its progress. When asked, click the Gemini window; gemcue then works for about 30 seconds. The first time a Google account uses Task mode, Gemini shows a notice from Google. Read it and decide whether to continue.
 4. Apply the suggested settings: click **Use suggested settings**. Then tell your agent to run `gemcue guide`, and it knows what to do.
 
 It is fine to stop halfway. Click the menu bar icon and press the main button on the card to carry on from the first unfinished step. Accounts without Task mode can send text only, and the card says so.
@@ -67,7 +67,7 @@ gemcue config default --mode chat --model strongest --effort medium
 `init` runs once and asks you for two things:
 
 1. Turn on access. `init` opens the Device Control and Data Access page in System Settings (Accessibility on earlier macOS versions); enable the app you run commands from (your terminal, for example). That permission covers the whole app: any other program run inside it can also control your screen. `gemcue doctor` shows which app to enable; when run inside the Claude desktop app, it is listed as "Claude Code".
-2. Click the Gemini window. The tool then creates 3 reserved chats and clicks Allow for `~/Gemcue`.
+2. Click the Gemini window. The tool then creates 3 reserved chats and clicks Allow for `~/Gemcue`. The first time a Google account uses Task mode, Gemini shows a notice from Google. Read it and decide whether to continue.
 
 If the settings page has been closed, reopen it with:
 
@@ -105,7 +105,7 @@ claude mcp add gemcue -- gemcue mcp
 
 `agents-md` adds only its own section and leaves the rest of the file alone. Add `--remove` to take it out, with the same `--target` if you used one. Jobs sent over MCP never change your existing files: the edited copies are under `stage` in the result. To write changes back directly, use the CLI with `--for edit`.
 
-Every command accepts `--json`, and errors come back as JSON too. Messages, help and the agent rules follow the system language (Chinese or English); set `GEMCUE_LANG=en` (or `zh`) to keep them in one language.
+Every command accepts `--json`, and errors come back as JSON too. Messages, help and the agent rules come in Traditional Chinese, English and Japanese, and follow the system language. To pick one, right-click the menu bar icon and choose Language, or run `gemcue config --lang ja` (`zh`, `en`, `ja` or `auto`).
 
 ## Menu bar icon
 

@@ -32,7 +32,7 @@ def _tables():
     from Foundation import NSBundle
     app = app_path()
     if not app:
-        raise NotReady(T("找不到 Gemini.app，請先安裝 Gemini 桌面版並登入", "Gemini.app not found. Install Gemini Desktop and sign in first"))
+        raise NotReady(T("找不到 Gemini.app，請先安裝 Gemini 桌面版並登入", "Gemini.app not found. Install Gemini Desktop and sign in first", "Gemini.app が見つかりません。先に Gemini デスクトップアプリをインストールしてログインしてください"))
     prefs = CFPreferencesCopyAppValue("AppleLanguages", BUNDLE) or ["en"]
     locs = NSBundle.bundleWithPath_(str(app)).localizations()
     lang = list(NSBundle.preferredLocalizationsFromArray_forPreferences_(locs, prefs))[:1]
@@ -149,12 +149,12 @@ def screen_locked():
 
 def settings_page():
     import plistlib
-    from .errors import zh
+    from .errors import lang
     try:
         with open("/System/Library/ExtensionKit/Extensions/SecurityPrivacyExtension.appex/Contents/Resources/Localizable.loctable", "rb") as f:
-            return plistlib.load(f)["zh_TW" if zh() else "en"]["ACCESSIBILITY"]
+            return plistlib.load(f)[{"zh": "zh_TW", "ja": "ja"}.get(lang(), "en")]["ACCESSIBILITY"]
     except (OSError, ValueError, KeyError, plistlib.InvalidFileException):
-        return T("輔助使用", "Accessibility")
+        return T("輔助使用", "Accessibility", "アクセシビリティ")
 
 
 def watching():
@@ -185,7 +185,8 @@ def _step_back():
 def _open_b(bundle, *paths):
     r = subprocess.run(["open", "-b", bundle, *paths], capture_output=True, text=True)
     if r.returncode:
-        raise DeskError(T(f"打不開 {bundle} {' '.join(paths)}：{r.stderr.strip()[:200]}", f"Could not open {bundle} {' '.join(paths)}: {r.stderr.strip()[:200]}"))
+        raise DeskError(T(f"打不開 {bundle} {' '.join(paths)}：{r.stderr.strip()[:200]}", f"Could not open {bundle} {' '.join(paths)}: {r.stderr.strip()[:200]}",
+                          f"{bundle} {' '.join(paths)} を開けません：{r.stderr.strip()[:200]}"))
 
 
 def running():
@@ -195,13 +196,14 @@ def running():
 
 def require_app():
     if not app_path():
-        raise NotReady(T("找不到 Gemini.app，請先安裝 Gemini 桌面版並登入", "Gemini.app not found. Install Gemini Desktop and sign in first"))
+        raise NotReady(T("找不到 Gemini.app，請先安裝 Gemini 桌面版並登入", "Gemini.app not found. Install Gemini Desktop and sign in first", "Gemini.app が見つかりません。先に Gemini デスクトップアプリをインストールしてログインしてください"))
 
 
 def require_running():
     run = running()
     if not run:
-        raise NotRunning(T("Gemini 沒有開著。請使用者先打開它，之後可以放到其他視窗後面", "Gemini is not running. Ask the user to open it; it can then sit behind other windows"))
+        raise NotRunning(T("Gemini 沒有開著。請使用者先打開它，之後可以放到其他視窗後面", "Gemini is not running. Ask the user to open it; it can then sit behind other windows",
+                           "Gemini が起動していません。ユーザーに開いてもらってください。開いた後は他のウインドウの後ろにあっても構いません"))
     return run[0].processIdentifier()
 
 
@@ -217,7 +219,8 @@ class UI:
         require_app()
         if not trusted():
             raise NotReady(T(f"還沒授權 gemcue 操作 Gemini：系統設定 > 隱私權與安全性 > {settings_page()}，"
-                           f"把「{host_app()}」加進去打勾，再重跑一次", f"gemcue is not allowed to control Gemini yet. In System Settings > Privacy & Security > {settings_page()}, add and enable \"{host_app()}\", then run again"))
+                           f"把「{host_app()}」加進去打勾，再重跑一次", f"gemcue is not allowed to control Gemini yet. In System Settings > Privacy & Security > {settings_page()}, add and enable \"{host_app()}\", then run again",
+                             f"gemcue に Gemini の操作がまだ許可されていません。「システム設定」>「プライバシーとセキュリティ」>「{settings_page()}」で「{host_app()}」を追加してオンにし、もう一度実行してください"))
         self.app = A.AXUIElementCreateApplication(require_running())
 
     def active(self):
@@ -296,7 +299,7 @@ class UI:
 
     def main(self):
         if screen_locked():
-            raise Locked(T("螢幕鎖定中，解鎖後才能操作 Gemini", "The screen is locked; Gemini can be used again after unlocking"))
+            raise Locked(T("螢幕鎖定中，解鎖後才能操作 Gemini", "The screen is locked; Gemini can be used again after unlocking", "画面がロックされています。ロックを解除すると Gemini を操作できます"))
         for _ in range(20):
             for w in self.windows():
                 if self.attr(w, "AXRole") == "AXWindow" and (self.attr(w, "AXTitle") or "").startswith("Gemini"):
@@ -304,8 +307,10 @@ class UI:
             time.sleep(0.25)
         if self._on_other_space():
             raise NotReady(T("Gemini 的視窗在另一個桌面，輔助使用功能看不到它。請使用者把 Gemini 移回目前這個桌面，"
-                           "可以放在其他視窗後面或縮到最小", "Gemini's window is on another desktop (Space), where Accessibility cannot see it. Ask the user to move Gemini back to the current desktop; it can stay behind other windows or minimized"))
-        raise NotReady(T("Gemini 沒有開著的視窗。請使用者打開 Gemini 的視窗，之後可以放到其他視窗後面", "Gemini has no open window. Ask the user to open a Gemini window; it can then sit behind other windows"))
+                           "可以放在其他視窗後面或縮到最小", "Gemini's window is on another desktop (Space), where Accessibility cannot see it. Ask the user to move Gemini back to the current desktop; it can stay behind other windows or minimized",
+                             "Gemini のウインドウが別のデスクトップにあり、アクセシビリティ機能から見えません。ユーザーに Gemini を現在のデスクトップへ戻してもらってください。他のウインドウの後ろでも、最小化したままでも構いません"))
+        raise NotReady(T("Gemini 沒有開著的視窗。請使用者打開 Gemini 的視窗，之後可以放到其他視窗後面", "Gemini has no open window. Ask the user to open a Gemini window; it can then sit behind other windows",
+                         "Gemini のウインドウが開いていません。ユーザーに Gemini のウインドウを開いてもらってください。開いた後は他のウインドウの後ろにあっても構いません"))
 
     def _on_other_space(self):
         try:
@@ -350,7 +355,7 @@ class UI:
             err = self.A.AXUIElementPerformAction(e, "AXPress")
         self.fresh()
         if err not in (0, -25200, -25204, -25205):
-            raise DeskError(T(f"按不下去：{what}（AXError {err}）", f"Could not press: {what} (AXError {err})"))
+            raise DeskError(T(f"按不下去：{what}（AXError {err}）", f"Could not press: {what} (AXError {err})", f"操作できませんでした：{what}（AXError {err}）"))
 
     def set(self, e, name, value):
         self.fresh()
@@ -364,17 +369,17 @@ class UI:
             if r:
                 return r
             if time.time() - t0 > timeout:
-                raise DeskError(T(f"等不到：{what}", f"Timed out waiting for: {what}"))
+                raise DeskError(T(f"等不到：{what}", f"Timed out waiting for: {what}", f"タイムアウトしました：{what}"))
             time.sleep(every)
 
     def open_folder(self, path):
         if not self.active():
-            raise DeskError(T("使用者已經離開 Gemini，沒有把它叫回前面。請再執行一次 init", "The user has left Gemini; did not bring it back to the front. Run init again"))
+            raise DeskError(T("使用者已經離開 Gemini，沒有把它叫回前面。請再執行一次 init", "The user has left Gemini; did not bring it back to the front. Run init again", "ユーザーが Gemini から離れたため、前面には戻していません。もう一度 init を実行してください"))
         _open_b(BUNDLE, str(path))
 
     def take_front(self):
         _open_b(BUNDLE)
-        self.wait(self.active, 10, T("Gemini 到前面", "Gemini in front"))
+        self.wait(self.active, 10, T("Gemini 到前面", "Gemini in front", "Gemini の前面表示"))
 
     def give_back(self, was):
         if not self.active():
@@ -413,13 +418,14 @@ def unminimized(ui, log=lambda m: None, idle=None):
         yield
         return
     if (idle or idle_seconds)() < RESTORE_IDLE:
-        raise Busy(T(f"Gemini 視窗縮在 Dock，等使用者 {RESTORE_IDLE} 秒沒動鍵盤滑鼠再暫時還原", f"Gemini's window is minimized; waiting until the user is idle for {RESTORE_IDLE} seconds to restore it briefly"))
+        raise Busy(T(f"Gemini 視窗縮在 Dock，等使用者 {RESTORE_IDLE} 秒沒動鍵盤滑鼠再暫時還原", f"Gemini's window is minimized; waiting until the user is idle for {RESTORE_IDLE} seconds to restore it briefly",
+                     f"Gemini のウインドウは最小化されています。キーボードとマウスの操作が {RESTORE_IDLE} 秒止まったら、一時的に元に戻します"))
     was = front_bundle()
     ui.set(w, "AXMinimized", False)
-    ui.wait(lambda: not ui.attr(w, "AXMinimized"), 3, T("還原 Gemini 視窗", "restore Gemini's window"))
+    ui.wait(lambda: not ui.attr(w, "AXMinimized"), 3, T("還原 Gemini 視窗", "restore Gemini's window", "Gemini のウインドウを元に戻す"))
     if was != BUNDLE:
         ui.give_back(was)
-    log(T("Gemini 視窗縮在 Dock：暫時還原，做完縮回去", "Gemini's window was minimized: restored briefly, will minimize it again"))
+    log(T("Gemini 視窗縮在 Dock：暫時還原，做完縮回去", "Gemini's window was minimized: restored briefly, will minimize it again", "最小化されていた Gemini のウインドウを一時的に元に戻しました。終わったらまた最小化します"))
     try:
         yield
     finally:
