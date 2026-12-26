@@ -32,6 +32,22 @@ def time_now():
     return time.time()
 
 
+
+LABELS = [{"CONNECTED_FOLDERS_ADD_FOLDER_MESSAGE": "允許後，Gemini 便能處理這個資料夾中的工作，包括將此資料夾的內容分享給第三方。", "CONNECTED_FOLDERS_ALLOW_BUTTON": "允許",
+           "CUSTOM_MCP_LOCAL_COMMAND_LABEL": "指令", "INLINE_CONFIRMATION_PYTHON_PACKAGE_DOWNLOAD_TITLE": "要允許 Gemini **下載 Python 套件** 來完成這項任務嗎？",
+           "INPUT_CHIP_REMOVE_LABEL": "移除", "InlineConfirmationAllowButton": "允許", "InlineConfirmationAllowOnceButton": "允許一次",
+           "InlineConfirmationRunCommandTitle": "執行指令", "MODEL_SELECTOR_CHOOSE_MODEL": "%@，選取模型", "MODEL_SELECTOR_THINKING_LEVEL": "思考程度",
+           "OMNICHAT_WINDOW_NEW_CHAT": "新對話", "SIDEBAR_NEW_CHAT_TITLE": "新對話"},
+          {"CONNECTED_FOLDERS_ADD_FOLDER_MESSAGE": "By allowing, Gemini will be able to work on tasks with this folder, including sharing the content of this folder with third parties.",
+           "CONNECTED_FOLDERS_ALLOW_BUTTON": "Allow", "CUSTOM_MCP_LOCAL_COMMAND_LABEL": "Command",
+           "INLINE_CONFIRMATION_PYTHON_PACKAGE_DOWNLOAD_TITLE": "Let Gemini **download Python packages** to complete this task?", "INPUT_CHIP_REMOVE_LABEL": "Remove",
+           "InlineConfirmationAllowButton": "Allow", "InlineConfirmationAllowOnceButton": "Allow once", "InlineConfirmationRunCommandTitle": "Run Command",
+           "MODEL_SELECTOR_CHOOSE_MODEL": "%@, Choose model", "MODEL_SELECTOR_THINKING_LEVEL": "Thinking level", "OMNICHAT_WINDOW_NEW_CHAT": "New chat",
+           "SIDEBAR_NEW_CHAT_TITLE": "New chat"}]
+ax._tables = lambda: LABELS
+ax.app_path = lambda: Path("/nonexistent/Gemini.app")
+
+
 class Files(unittest.TestCase):
     def setUp(self):
         self.t = tempfile.TemporaryDirectory()
