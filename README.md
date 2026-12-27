@@ -54,7 +54,7 @@ Gemini 的視窗被其他視窗蓋住、縮到最小或隱藏時都能使用。G
 使用 uv 時需要 git，全新的 Mac 請先執行 `xcode-select --install` 安裝 Command Line Tools。接著執行：
 
 ```bash
-uv tool install git+https://github.com/shiyulab-tw/gemcue@v0.1.3
+uv tool install git+https://github.com/shiyulab-tw/gemcue@v0.1.4
 ```
 
 安裝後執行：
@@ -154,7 +154,7 @@ gemcue fetch 件號
 - 可以選用的模型由你的 Gemini 方案決定。免費帳號無法選擇，由 Gemini 自動決定，但仍需要設一次預設值：安裝檔版按「使用建議設定」，uv 版執行 `gemcue config default`。點選鎖定的模型會開啟升級網頁，所以工具只選擇已確認可用的模型。剛安裝時，只有目前選用的模型視為已確認，`--for` 還不會切換模型；在 Gemini 中選好那個模型後執行一次 `gemcue models`，或執行 `gemcue models --unlock "名稱"`，名稱要與 `gemcue models` 列出的完全相同，之後就會依工作類型切換。
 - 專用的對話會重複使用，前面的內容有可能影響後面的結果。想全部換新，執行 `gemcue init --renew`。舊對話會留在 Gemini 的側欄，可以自己刪掉。
 - 取回回覆時會借用剪貼簿，用完就還原。剪貼簿記錄工具可能會留下 Gemini 的回覆。
-- 工具透過 macOS 的輔助使用功能操作 Gemini 的畫面，Gemini 改版後可能要跟著更新。支援 Gemini 桌面版 1.153 與 1.159。1.159 的存圖功能尚未驗證，`gemcue doctor` 會提醒你目前的版本是否在支援範圍。
+- 工具透過 macOS 的輔助使用功能操作 Gemini 的畫面，Gemini 改版後可能要跟著更新。支援 Gemini 桌面版 1.153 與 1.159，`gemcue doctor` 會提醒你目前的版本是否在支援範圍。
 
 完整規則、結束碼與 JSON 欄位在 [guide.md](https://github.com/shiyulab-tw/gemcue/blob/main/src/gemcue/guide.md)。
 

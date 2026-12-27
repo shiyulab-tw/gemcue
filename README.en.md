@@ -54,7 +54,7 @@ It is fine to stop halfway. Click the menu bar icon and press the main button on
 The uv method needs git; on a new Mac, run `xcode-select --install` first to get the Command Line Tools. Then run:
 
 ```bash
-uv tool install git+https://github.com/shiyulab-tw/gemcue@v0.1.3
+uv tool install git+https://github.com/shiyulab-tw/gemcue@v0.1.4
 ```
 
 After installing, run:
@@ -154,7 +154,7 @@ Telling your agent to send a job counts as your approval, so you are not prompte
 - Your Gemini plan decides which models you can pick. Free accounts cannot pick and Gemini decides, but you still need to set your defaults once: click **Use suggested settings** in the installer version, or run `gemcue config default` with uv. Locked models open an upgrade page when clicked, so the tool only clicks models it knows work. Right after installation, only the currently selected model is known to work, so `--for` does not switch models yet; select the model in Gemini and run `gemcue models` once, or run `gemcue models --unlock "<name>"` with the exact name `gemcue models` shows, and gemcue will switch models by job type from then on.
 - The reserved chats are reused, so earlier work can influence later results. Run `gemcue init --renew` to replace them all. The old chats stay in Gemini's sidebar; delete them if you like.
 - Reply collection borrows the clipboard briefly, then restores it. Clipboard managers may keep Gemini's reply.
-- The tool drives Gemini's window through macOS Accessibility, so a Gemini update may require an update here. Supports Gemini desktop 1.153 and 1.159. Saving images is not yet verified on 1.159. `gemcue doctor` tells you whether your version is supported.
+- The tool drives Gemini's window through macOS Accessibility, so a Gemini update may require an update here. Supports Gemini desktop 1.153 and 1.159. `gemcue doctor` tells you whether your version is supported.
 
 Full rules, exit codes and JSON fields: [guide.en.md](https://github.com/shiyulab-tw/gemcue/blob/main/src/gemcue/guide.en.md).
 

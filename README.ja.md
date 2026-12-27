@@ -56,7 +56,7 @@ macOS 15 以降の Apple シリコン搭載 Mac と、ログイン済みの Gemi
 uv を使う場合は git が必要です。新しい Mac では先に `xcode-select --install` で Command Line Tools を入れてから、次を実行します。
 
 ```bash
-uv tool install git+https://github.com/shiyulab-tw/gemcue@v0.1.3
+uv tool install git+https://github.com/shiyulab-tw/gemcue@v0.1.4
 ```
 
 インストール後に次を実行します。
@@ -156,7 +156,7 @@ gemcue fetch ジョブID
 - 選べるモデルは Gemini のプランで決まります。無料アカウントでは選べず、Gemini が自動で決めます。その場合も普段の設定は一度必要です。インストーラ版は「おすすめの設定を使う」を押し、uv 版は `gemcue config default` を実行してください。使えないモデルを選択するとアップグレードのページが開くため、gemcue は使えると確認できたモデルだけを選択します。インストール直後は、選択中のモデルだけが確認済みの扱いなので、`--for` を付けてもモデルは切り替わりません。Gemini でそのモデルを選んだ状態で `gemcue models` を一度実行するか、`gemcue models --unlock "モデル名"` を実行すると、以後は作業の種類に合わせて切り替わります。モデル名は `gemcue models` の表示と同じものを指定してください。
 - 専用のチャットは繰り返し使うため、前の内容が後の結果に影響することがあります。すべて作り直すには `gemcue init --renew` を実行してください。古いチャットは Gemini のサイドバーに残るので、不要なら削除してください。
 - 返信の受け取りではクリップボードを借り、終わったら元に戻します。クリップボード履歴のアプリには Gemini の返信が残ることがあります。
-- macOS のアクセシビリティ機能で Gemini の画面を操作しているため、Gemini が更新されるとこのツールの更新も必要になることがあります。Gemini デスクトップアプリの 1.153 と 1.159 に対応しています。1.159 での画像の保存は未検証です。使用中のバージョンが対応範囲かどうかは `gemcue doctor` で分かります。
+- macOS のアクセシビリティ機能で Gemini の画面を操作しているため、Gemini が更新されるとこのツールの更新も必要になることがあります。Gemini デスクトップアプリの 1.153 と 1.159 に対応しています。使用中のバージョンが対応範囲かどうかは `gemcue doctor` で分かります。
 
 詳しいルール、終了コード、JSON の項目は [guide.ja.md](https://github.com/shiyulab-tw/gemcue/blob/main/src/gemcue/guide.ja.md) にあります。
 

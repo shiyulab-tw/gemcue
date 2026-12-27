@@ -2,6 +2,21 @@
 
 All notable changes to gemcue are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.4]
+
+### Changed
+
+- The arrow of the menu bar panel has the same color as the panel.
+
+### Fixed
+
+- `gemcue fetch` works again. In all earlier versions it failed every time, so images could not be saved.
+- On Gemini 1.159, saving an image keeps Gemini in the background and no longer opens the image editor or a menu.
+- `gemcue fetch` counts the images again if they could not be counted when the job finished, for example when two jobs finished at the same time.
+- gemcue no longer crashes when Gemini has no open window, its window is on another desktop, or Gemini does not respond. It says what to do instead. All earlier versions had this problem.
+- When Gemini is open but not responding, jobs wait and are sent once it responds again, and `gemcue doctor` reports it.
+- Unexpected errors are returned as JSON with an exit code, like other errors.
+
 ## [0.1.3]
 
 ### Added

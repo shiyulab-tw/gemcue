@@ -105,6 +105,10 @@ class Locked(Busy):
     reason = "locked"
 
 
+class NotResponding(Busy):
+    reason = "gemini_not_responding"
+
+
 class Stuck(Busy):
     pass
 
@@ -127,3 +131,14 @@ class Refused(DeskError):
 
 class Timeout(DeskError):
     code = 124
+
+
+def internal(e):
+    tb = e.__traceback__
+    while tb and tb.tb_next:
+        tb = tb.tb_next
+    where = f"{os.path.basename(tb.tb_frame.f_code.co_filename)}:{tb.tb_lineno}" if tb else "?"
+    what = f"{type(e).__name__}: {e}, {where}"
+    err = DeskError(T(f"gemcue 內部錯誤，請回報給 gemcue：{what}", f"Internal error in gemcue; please report it: {what}", f"gemcue の内部エラーです。報告してください：{what}"))
+    err.reason = "internal_error"
+    return err

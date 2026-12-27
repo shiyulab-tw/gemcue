@@ -10,7 +10,7 @@ from pathlib import Path
 from . import files, system
 from .ax import UI, borrowed_clipboard, names
 from .markdown import from_html
-from .errors import Busy, Declined, DeskError, HistoryOff, Incomplete, Locked, NeedsInput, NeedWindow, NoChoice, NoSpare, NoticeOpen, NothingPending, NotReady, NotRunning, Refused, Stuck, Timeout, Unavailable, UsageError, UsageLimit, T, sep
+from .errors import Busy, Declined, DeskError, HistoryOff, Incomplete, Locked, NeedsInput, NeedWindow, NoChoice, NoSpare, NoticeOpen, NothingPending, NotReady, NotRunning, Refused, Stuck, Timeout, Unavailable, UsageError, UsageLimit, T, internal, sep
 
 STATE = system.DATA
 SLOTS = 3
@@ -1792,8 +1792,12 @@ def run(*args, **kw):
     try:
         try:
             return _run(hold, *args, **kw)
+        except DeskError:
+            raise
         except OSError as e:
             raise DeskError(str(e)) from e
+        except Exception as e:
+            raise internal(e) from e
     except DeskError as e:
         if hold:
             st, sent_before = hold

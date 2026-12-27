@@ -194,15 +194,24 @@ final class Card: NSViewController {
     private let stack = NSStackView()
     private let ink = 0x22302A, soft = 0x5E6458, paper = 0xF4F1EA, core = 0xD4FFE4, dim = 0x7FA48C, green = 0x4BE08A, amber = 0xFFC46B
 
+    private(set) var inner = NSSize.zero
+    private var rim: CGFloat = 13
+    private func wrap() { preferredContentSize = NSSize(width: inner.width + rim * 2, height: inner.height + rim * 2) }
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        let now = view.safeAreaInsets.top
+        if now > 0, now != rim { rim = now; wrap() }
+    }
     override func loadView() {
         view = NSView(); view.wantsLayer = true; view.layer?.backgroundColor = rgb(paper).cgColor
+        let safe = view.safeAreaLayoutGuide
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 11
         stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
-        NSLayoutConstraint.activate([stack.topAnchor.constraint(equalTo: view.topAnchor), stack.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-                                     stack.leadingAnchor.constraint(equalTo: view.leadingAnchor), stack.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-                                     view.widthAnchor.constraint(equalToConstant: W)])
+        NSLayoutConstraint.activate([stack.topAnchor.constraint(equalTo: safe.topAnchor), stack.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
+                                     stack.leadingAnchor.constraint(equalTo: safe.leadingAnchor), stack.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+                                     stack.widthAnchor.constraint(equalToConstant: W)])
     }
 
     private func text(_ s: String, _ size: CGFloat, _ color: Int, _ font: NSFont? = nil) -> NSTextField {
@@ -352,7 +361,7 @@ final class Card: NSViewController {
             stack.addArrangedSubview(row(off ? button(T("恢復送件", "Resume", "送信を再開"), "resume", symbol: "play.fill") : button(T("暫停送件", "Pause", "送信を一時停止"), "pause", symbol: "pause.fill")))
         }
         view.layoutSubtreeIfNeeded()
-        preferredContentSize = NSSize(width: W, height: stack.fittingSize.height)
+        inner = NSSize(width: W, height: stack.fittingSize.height); wrap()
     }
 }
 
@@ -367,7 +376,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         item.button?.target = self; item.button?.action = #selector(toggle); item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         item.behavior = [.removalAllowed, .terminationOnRemoval]; item.isVisible = true
         item.button?.setAccessibilityLabel("gemcue")
-        pop.contentViewController = card; pop.behavior = .transient; pop.animates = false; pop.appearance = NSAppearance(named: .aqua); pop.delegate = self
+        pop.contentViewController = card; pop.behavior = .transient; pop.animates = false; pop.appearance = NSAppearance(named: .aqua); pop.hasFullSizeContent = true; pop.delegate = self
         card.act = { [weak self] in self?.handle($0) }
         if CommandLine.arguments.contains("--shot") { shoot(); return }
         draw(); refresh(); follow(); watchSelf()
@@ -653,7 +662,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         setups += cases.map { ($0.0, $0.1, nil, nil) }
         for (n, s, g, note) in setups {
             card.show(s, note: note, setup: g)
-            let v = card.view; v.frame = NSRect(origin: .zero, size: card.preferredContentSize); v.appearance = NSAppearance(named: .aqua); v.layoutSubtreeIfNeeded()
+            let v = card.view; v.frame = NSRect(origin: .zero, size: card.inner); v.appearance = NSAppearance(named: .aqua); v.layoutSubtreeIfNeeded()
             save(v, dir.appendingPathComponent("card-\(n).png"))
             for (mode, bg) in [("light", NSColor(white: 0.93, alpha: 1)), ("dark", NSColor(white: 0.13, alpha: 1))] {
                 let g = glyph(s.unset ? "attention" : s.state), size = NSSize(width: 44, height: 24)

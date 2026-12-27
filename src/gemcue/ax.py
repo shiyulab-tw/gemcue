@@ -6,7 +6,7 @@ from contextlib import contextmanager, nullcontext
 from functools import lru_cache
 from pathlib import Path
 
-from .errors import DeskError, Locked, NotReady, NotRunning, T
+from .errors import DeskError, Locked, NotReady, NotResponding, NotRunning, T
 
 BUNDLE = "com.google.GeminiMacOS"
 TESTED = ("1.153", "1.159")
@@ -210,6 +210,16 @@ def require_running():
 BATCH = ("AXRole", "AXIdentifier", "AXTitle", "AXDescription", "AXValue", "AXChildren")
 
 
+def responding():
+    import ApplicationServices as A
+    app = A.AXUIElementCreateApplication(require_running())
+    A.AXUIElementSetMessagingTimeout(app, 3.0)
+    return A.AXUIElementCopyAttributeValue(app, "AXRole", None)[0] != NO_ANSWER
+
+
+NO_ANSWER = -25204
+
+
 class UI:
     shot = None
 
@@ -300,10 +310,15 @@ class UI:
     def main(self):
         if screen_locked():
             raise Locked(T("螢幕鎖定中，解鎖後才能操作 Gemini", "The screen is locked; Gemini can be used again after unlocking", "画面がロックされています。ロックを解除すると Gemini を操作できます"))
+        silent = 0
         for _ in range(20):
             for w in self.windows():
                 if self.attr(w, "AXRole") == "AXWindow" and (self.attr(w, "AXTitle") or "").startswith("Gemini"):
                     return w
+            silent = silent + 1 if self._silent() else 0
+            if silent >= 4:
+                raise NotResponding(T("Gemini 開著，但沒有回應。請使用者點一下 Gemini 的視窗；還是一樣的話，結束 Gemini 再打開", "Gemini is open but not responding. Ask the user to click its window; if that does not help, quit Gemini and open it again",
+                                      "Gemini は起動していますが、応答していません。ユーザーに Gemini のウインドウをクリックしてもらい、変わらなければ Gemini を終了して開き直してもらってください"))
             time.sleep(0.25)
         if self._on_other_space():
             raise NotReady(T("Gemini 的視窗在另一個桌面，輔助使用功能看不到它。請使用者把 Gemini 移回目前這個桌面，"
@@ -312,12 +327,15 @@ class UI:
         raise NotReady(T("Gemini 沒有開著的視窗。請使用者打開 Gemini 的視窗，之後可以放到其他視窗後面", "Gemini has no open window. Ask the user to open a Gemini window; it can then sit behind other windows",
                          "Gemini のウインドウが開いていません。ユーザーに Gemini のウインドウを開いてもらってください。開いた後は他のウインドウの後ろにあっても構いません"))
 
+    def _silent(self):
+        return self.A.AXUIElementCopyAttributeValue(self.app, "AXRole", None)[0] == NO_ANSWER
+
     def _on_other_space(self):
         try:
             import Quartz as Q
         except ImportError:
             return False
-        pid = self._pid()
+        pid = require_running()
         ws = Q.CGWindowListCopyWindowInfo(Q.kCGWindowListOptionAll | Q.kCGWindowListExcludeDesktopElements, 0) or []
         return any(w.get("kCGWindowOwnerPID") == pid and w.get("kCGWindowLayer") == 0
                    and w.get("kCGWindowBounds", {}).get("Width", 0) > 400 for w in ws)

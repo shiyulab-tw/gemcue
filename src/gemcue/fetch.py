@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 
 from . import core
-from .ax import short_wait
+from .ax import names, require_running, short_wait
 from .errors import Busy, DeskError, T, UsageError
 
 IDLE = 1
@@ -15,7 +15,6 @@ DOWNLOAD = ("下載", "Download")
 DELETE = ("刪除", "移除", "垃圾桶", "delete", "remove", "trash", "削除", "ゴミ箱")
 REPLACE = ("取代", "Replace")
 CANCEL = ("取消", "Cancel")
-ZOOM = ("Zoom level", "縮放等級")
 MORE = "kROBEditorOverflowMenuButtonAXID"
 WHERE_POPUP = "where popup"
 SETTLE = 2.5
@@ -155,7 +154,7 @@ class Grab:
     def __init__(self, ui):
         import ApplicationServices as A
         self.ui, self.A = ui, A
-        self.pid = ui._pid()
+        self.pid = require_running()
         self.probe = A.AXUIElementCreateApplication(self.pid)
         A.AXUIElementSetMessagingTimeout(self.probe, 2.0)
         self.bar0 = None
@@ -247,6 +246,26 @@ class Grab:
     def editing(self):
         return self.near(lambda e: self.ui.ident(e) == MORE)
 
+    def direct(self, card):
+        want = names("RICH_IMAGE_DOWNLOAD_IMAGE_TOOLTIP")
+        acts = self.A.AXUIElementCopyActionNames(card, None)[1] or []
+        return next((a for a in acts if str(a).split("\n")[0].removeprefix("Name:") in want), None)
+
+    def straight(self, card, action):
+        if self.panel() is not None:
+            raise DeskError(T("按「下載」前已經有存檔視窗，沒有動它", "A save panel was already open before pressing Download; left it alone", "「ダウンロード」を押す前に保存ダイアログが開いていたため、操作していません"))
+        self.mine, self.pressed = True, time.monotonic()
+        self.act(card, action)
+        end = time.monotonic() + PANEL_WAIT
+        while time.monotonic() < end:
+            p = self.panel()
+            if p is not None:
+                self.pressed = None
+                time.sleep(1)
+                return self.panel() or p
+            time.sleep(0.2)
+        raise DeskError(T("按了下載，存檔視窗沒有出現", "Pressed Download but no save panel appeared", "ダウンロードを押しましたが、保存ダイアログが現れませんでした"))
+
     def act(self, e, name):
         return self.A.AXUIElementPerformAction(e, name)
 
@@ -321,10 +340,11 @@ class Grab:
 
     def save(self, card, name, ok=lambda: True, home=None):
         ui = self.ui
-        more = self.edit(card)
+        action = self.direct(card)
+        more = None if action else self.edit(card)
         if not ok():
             raise Stop()
-        p = self.download(more)
+        p = self.straight(card, action) if action else self.download(more)
         where = ui.find(p, lambda e: ui.ident(e) == WHERE_POPUP, limit=1)
         field = ui.find(p, lambda e: ui.ident(e) == "saveAsNameTextField", limit=1)
         okb = ui.find(p, lambda e: ui.ident(e) == "OKButton", limit=1)
@@ -387,15 +407,20 @@ class Grab:
                     self.pressed = None
 
         def editor():
-            z = self.near(lambda e: ui.label(e) in ZOOM)
-            if z is None:
+            if self.editing() is None:
                 return
-            self.act(z, "AXCancel")
-            end = time.monotonic() + 4
-            while self.editing() is not None:
-                if time.monotonic() > end:
-                    raise DeskError(T("編輯畫面關不掉。請使用者在 Gemini 關掉圖片編輯畫面", "Could not close the image editor. Ask the user to close it in Gemini", "編集画面を閉じられません。ユーザーに Gemini で画像編集画面を閉じてもらってください"))
-                time.sleep(0.3)
+            found = []
+            self.near(lambda e: found.append(e) if ui.role(e) == "AXButton" and not ui.ident(e) else None)
+            for b in found:
+                if "AXCancel" not in (self.A.AXUIElementCopyActionNames(b, None)[1] or ()):
+                    continue
+                self.act(b, "AXCancel")
+                end = time.monotonic() + 1.5
+                while time.monotonic() < end:
+                    if self.editing() is None:
+                        return
+                    time.sleep(0.2)
+            raise DeskError(T("編輯畫面關不掉。請使用者在 Gemini 關掉圖片編輯畫面", "Could not close the image editor. Ask the user to close it in Gemini", "画像編集画面を閉じられません。ユーザーに Gemini で画像編集画面を閉じてもらってください"))
 
         for fn in (menu, panel, editor):
             try:
@@ -454,6 +479,11 @@ def fetch(jid=None, dest=None, queue=600, log=lambda m: None, grab=Grab, idle=No
     jid = st["id"]
     if st["pending"]:
         raise UsageError(T(f"{jid} 還沒收回結果，先用 gemcue wait --job {jid}", f"{jid} has not been collected yet; use gemcue wait --job {jid} first", f"{jid} はまだ受け取っていません。先に gemcue wait --job {jid} を使ってください"))
+    if st.get("attachments") is None and st.get("media_before") is not None:
+        now = core._media_after(st)
+        if now is not None:
+            st["attachments"] = {**now, "fetched": {}}
+            core.save_job(st)
     att = st.get("attachments") or {}
     new = att.get("images")
     if new is None and att:
@@ -553,7 +583,11 @@ def fetch(jid=None, dest=None, queue=600, log=lambda m: None, grab=Grab, idle=No
                         break
                     keep(where, stem, at, n, t0)
                 try:
-                    fewer = plan(g.idents(), st["media_before"]["images"], new, total) is None
+                    for _ in range(4):
+                        fewer = plan(g.idents(), st["media_before"]["images"], new, total) is None
+                        if not fewer:
+                            break
+                        time.sleep(1)
                 except Exception as x:
                     fewer = False
                     log(T(f"存完後沒能重數對話裡的圖，請使用者看一下圖還在不在：{x}", f"Could not recount the images in the chat after saving; ask the user to check they are still there: {x}", f"保存後にチャットの画像を数え直せませんでした。画像が残っているか、ユーザーに確認してもらってください：{x}"))

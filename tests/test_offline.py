@@ -1322,6 +1322,68 @@ class Refusals(unittest.TestCase):
         self.assertIn("task", mcp._next("gemcue_send", 8, {"status": "refused", "job": "a", "sent": True}))
 
 
+class NoWindow(unittest.TestCase):
+    def main(self, answer=0, on_screen=()):
+        ui = object.__new__(UI)
+        ui.A, ui.app, ui.shot = mock.Mock(), "app", None
+        ui.A.AXUIElementCopyAttributeValue.return_value = (answer, None)
+        quartz = mock.Mock(kCGWindowListOptionAll=0, kCGWindowListExcludeDesktopElements=16, CGWindowListCopyWindowInfo=lambda *_: [{"kCGWindowOwnerPID": 7, "kCGWindowLayer": 0, "kCGWindowBounds": {"Width": w}} for w in on_screen])
+        with mock.patch.object(ax, "screen_locked", return_value=False), mock.patch.object(ax, "require_running", return_value=7), mock.patch.object(ax.time, "sleep"), \
+                mock.patch.dict(sys.modules, {"Quartz": quartz}):
+            with self.assertRaises(DeskError) as c:
+                ui.main()
+        return c.exception, ui.A.AXUIElementCopyAttributeValue.call_count
+
+    def test_each_case_says_what_to_do(self):
+        e, _ = self.main()
+        self.assertIsInstance(e, NotReady)
+        self.assertIn("沒有開著的視窗", str(e))
+        e, _ = self.main(on_screen=(1000,))
+        self.assertIn("另一個桌面", str(e))
+        e, asked = self.main(answer=-25204)
+        self.assertIsInstance(e, errors.NotResponding)
+        self.assertEqual((e.code, e.reason), (6, "gemini_not_responding"))
+        self.assertLess(asked, 12)
+
+    def test_internal_errors_are_json_too(self):
+        for argv in (["-p", "hi", "--mode", "chat", "--model", "neon", "--effort", "low", "--json"], ["status", "--json"]):
+            out = io.StringIO()
+            with mock.patch.object(core, "_run", side_effect=AttributeError("少了東西")), mock.patch.dict(cli.COMMANDS, {"status": mock.Mock(side_effect=AttributeError("少了東西"))}), \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as c:
+                cli.main(argv)
+            res = json.loads(out.getvalue())
+            self.assertEqual((c.exception.code, res["code"], res["reason"]), (1, 1, "internal_error"))
+            self.assertIn("少了東西", res["error"])
+
+    def test_every_name_used_across_files_exists(self):
+        import ast
+        import importlib
+        root = Path(core.__file__).parent
+        ui = next(n for n in ast.walk(ast.parse((root / "ax.py").read_text(encoding="utf-8"))) if isinstance(n, ast.ClassDef) and n.name == "UI")
+        have = set(dir(UI)) | {n.attr for n in ast.walk(ui) if isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Store)}
+        mods = {n: importlib.import_module("gemcue." + n) for n in ("ax", "core", "files", "system", "status", "cli", "errors", "fetch", "mcp", "markdown", "words")}
+        missing = []
+        for f in sorted(root.glob("*.py")):
+            for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+                if isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Load):
+                    who = n.value.id if isinstance(n.value, ast.Name) else n.value.attr if isinstance(n.value, ast.Attribute) else ""
+                    if who == "ui" and n.attr not in have or isinstance(n.value, ast.Name) and who in mods and not hasattr(mods[who], n.attr):
+                        missing.append(f"{f.name}:{n.lineno} {who}.{n.attr}")
+                elif isinstance(n, ast.ImportFrom) and n.level == 1 and n.module in mods:
+                    missing += [f"{f.name}:{n.lineno} {n.module}.{a.name}" for a in n.names if not hasattr(mods[n.module], a.name)]
+        self.assertEqual(missing, [])
+
+    def test_every_method_used_exists(self):
+        import ast
+        for f in sorted(Path(core.__file__).parent.rglob("*.py")):
+            tree = ast.parse(f.read_text(encoding="utf-8"))
+            for c in (n for n in ast.walk(tree) if isinstance(n, ast.ClassDef) and all(isinstance(b, ast.Name) and b.id == "object" for b in n.bases)):
+                have = {n.name for n in ast.walk(c) if isinstance(n, (ast.FunctionDef, ast.ClassDef))} | {t.id for n in c.body if isinstance(n, ast.Assign) for t in n.targets if isinstance(t, ast.Name)}
+                have |= {n.attr for n in ast.walk(c) if isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Store)}
+                used = {n.attr for n in ast.walk(c) if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "self" and isinstance(n.ctx, ast.Load)}
+                self.assertEqual(used - have, set(), f"{f.name} 的 {c.name}")
+
+
 class SameTitle(unittest.TestCase):
     def ui(self, *rows, title="gemcue slot-1"):
         ui = mock.MagicMock()
@@ -1503,7 +1565,7 @@ class DoctorVersion(unittest.TestCase):
             (app / "Contents").mkdir(parents=True)
             (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleShortVersionString": version}))
             with mock.patch.object(ax, "app_path", return_value=app), mock.patch.object(ax, "running", return_value=True), \
-                    mock.patch.object(ax, "trusted", return_value=True), mock.patch.object(ax, "host_app", return_value="x"), \
+                    mock.patch.object(ax, "trusted", return_value=True), mock.patch.object(ax, "responding", return_value=True), mock.patch.object(ax, "host_app", return_value="x"), \
                     mock.patch.object(ax, "screen_locked", return_value=False), mock.patch.object(core, "slots", return_value={}):
                 got = []
                 for argv in (["--json"], []):
@@ -3517,12 +3579,15 @@ class FetchScreen(unittest.TestCase):
     C = "tab_stop_rich_image_card_0"
     J = b"\xff\xd8\xff\xe0"
 
+    def setUp(self):
+        from gemcue import fetch
+        p = mock.patch.object(fetch, "require_running", return_value=1)
+        p.start()
+        self.addCleanup(p.stop)
+
     class UI:
         def __init__(self, front=False):
             self.app, self.front = None, front
-
-        def _pid(self):
-            return 1
 
         def active(self):
             return self.front
@@ -3566,6 +3631,8 @@ class FetchScreen(unittest.TestCase):
             def __init__(s, ui):
                 s.ui, s.ids0, s.home, s.ed, s.mn, s.pn, s.stay, s.menuerr, s.log = ui, ids, home, None, False, None, stay, menuerr, []
                 s.bar0, s.ids, s.mine, s.opening, s.later, s.vanish = None, None, False, False, None, vanish
+                s.A = mock.Mock()
+                s.A.AXUIElementCopyActionNames.side_effect = lambda e, _: (0, ["AXPress", "AXCancel"] if e.get("t") == "zoom" else ["Name:編輯圖片"])
                 if panel0:
                     s.mk("使用者自己的檔案.pdf", b"USER")
 
@@ -3592,6 +3659,9 @@ class FetchScreen(unittest.TestCase):
             def popups(s):
                 return [{}] if s.mn else []
 
+            def direct(s, card):
+                return None
+
             def cards(s):
                 return [{"id": i, "n": k} for k, i in enumerate(s.ids0)]
 
@@ -3607,7 +3677,7 @@ class FetchScreen(unittest.TestCase):
             def near(s, pred, depth=9):
                 if s.ed is None:
                     return None
-                return next((e for e in ({"id": F.MORE, "t": "more"}, {"l": "Zoom level", "t": "zoom"}) if pred(e)), None)
+                return next((e for e in ({"id": F.MORE, "r": "AXButton", "t": "more"}, {"l": "每一版寫的字都不同", "r": "AXButton", "t": "zoom"}) if pred(e)), None)
 
             def menu(s):
                 if s.menuerr and s.ed is not None and s.mn is False and s.log:
@@ -3623,8 +3693,6 @@ class FetchScreen(unittest.TestCase):
                 return s.pn
 
             def edit(s, card):
-                s.A = mock.Mock()
-                s.A.AXUIElementCopyActionNames.return_value = (0, ["Name:編輯圖片"])
                 return F.Grab.edit(s, card)
 
             def act(s, e, n):
@@ -3666,7 +3734,7 @@ class FetchScreen(unittest.TestCase):
         home.mkdir()
         (d / "jobs").mkdir()
         st = {"id": "abc123", "cwd": str(d), "started": 0, "pending": False, "reply": "好了", "folder": None, "chat": "c",
-              "media_before": {"images": before, "files": 0, "audio": 0}, "attachments": att or {"images": new, "files": 0, "audio": 0, "fetched": {}}}
+              "media_before": {"images": before, "files": 0, "audio": 0}, "attachments": None if att is False else att or {"images": new, "files": 0, "audio": 0, "fetched": {}}}
         jf = d / "jobs/abc123.json"
         jf.write_text(json.dumps(st))
         if later:
@@ -3690,6 +3758,55 @@ class FetchScreen(unittest.TestCase):
             except BaseException as e:
                 out = e
         return out, g, json.loads(jf.read_text()), home
+
+    def test_uncounted_images_are_counted_when_fetching(self):
+        with mock.patch.object(core, "_media_after", return_value={"images": 1, "files": 0, "audio": 0}):
+            out, _, st, _ = self.run_([self.C], 0, 1, att=False)
+        self.assertEqual((out[0], len(out[1]), st["attachments"]["fetched"]), (0, 1, {"images": 1}))
+        with mock.patch.object(core, "_media_after", return_value=None):
+            out, *_ = self.run_([self.C], 0, 1, att=False)
+        self.assertEqual((out[1], self.res["attachments"]), ([], None))
+
+    def test_direct_download_opens_no_editor_and_no_menu(self):
+        make = self.sim
+
+        def sim(*a, **k):
+            g = make(*a, **k)
+            g.direct = lambda card: "Name:下載圖像"
+            g.edit = g.download = mock.Mock(side_effect=AssertionError("不該打開編輯畫面或選單"))
+            g.act = lambda e, n: (g.log.append(n), g.mk("Gemini_Generated.jpeg", self.J + b"IMG000"))
+            return g
+        with mock.patch.object(self, "sim", sim):
+            out, g, _, _ = self.run_([self.C], 0, 1)
+        self.assertEqual(out, (0, [b"IMG000"]))
+        self.assertEqual([x for x in g.log if isinstance(x, str)], ["Name:下載圖像"])
+        self.assertIsNone(self.res.get("note"))
+
+    def test_direct_action_is_found_by_geminis_own_text(self):
+        g = object.__new__(self.F.Grab)
+        g.A = mock.Mock()
+        with mock.patch.object(self.F, "names", lambda *k: {"下載圖像", "Download image"} if k == ("RICH_IMAGE_DOWNLOAD_IMAGE_TOOLTIP",) else set()):
+            for acts, want in ((["AXPress", "Name:分享圖像\nTarget:0x0", "Name:下載圖像\nTarget:0x0"], "Name:下載圖像\nTarget:0x0"),
+                               (["AXPress", "Name:編輯圖片\nTarget:0x0"], None), (["Name:下載圖像並分享\nTarget:0x0"], None), (None, None)):
+                g.A.AXUIElementCopyActionNames.return_value = (0, acts)
+                self.assertEqual(g.direct("card"), want)
+
+    def test_recount_waits_for_the_chat_to_redraw(self):
+        make = self.sim
+        for blank, noted in ((2, False), (99, True)):
+            def sim(*a, **k):
+                g, left = make(*a, **k), [blank]
+                ids = g.idents
+                def idents():
+                    if left[0] and any(x[0] == "按儲存" for x in g.log):
+                        left[0] -= 1
+                        return []
+                    return ids()
+                g.idents = idents
+                return g
+            with mock.patch.object(self, "sim", sim):
+                out, *_ = self.run_([self.C], 0, 1)
+            self.assertEqual((out[0], "張數不一樣" in (self.res.get("note") or "")), (0, noted))
 
     def test_normal_two(self):
         out, g, _, home = self.run_([self.C] * 3, 1, 2)

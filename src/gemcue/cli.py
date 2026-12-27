@@ -6,7 +6,7 @@ from importlib.resources import files as pkg
 from pathlib import Path
 
 from . import __version__, files
-from .errors import DeskError, NotReady, UsageError, T, sep
+from .errors import DeskError, NotReady, UsageError, T, internal, sep
 
 EPILOG = T("""範例：
   gemcue -p "審這份文案，指出不自然的句子" --file 文案.md --for quick
@@ -371,6 +371,9 @@ def cmd_doctor(argv):
     if app:
         on = ax.running()
         checks.append(("running", on, T("Gemini 開著", "Gemini is running", "Gemini は起動しています") if on else T("Gemini 沒有開著，請使用者先打開它", "Gemini is not running. Ask the user to open it", "Gemini が起動していません。ユーザーに開いてもらってください")))
+        if on and ax.trusted() and not ax.responding():
+            checks.append(("responding", False, T("Gemini 沒有回應。請使用者點一下 Gemini 的視窗；還是一樣的話，結束 Gemini 再打開", "Gemini is not responding. Ask the user to click its window; if that does not help, quit Gemini and open it again",
+                                                  "Gemini が応答していません。ユーザーに Gemini のウインドウをクリックしてもらい、変わらなければ Gemini を終了して開き直してもらってください")))
     t = ax.trusted()
     checks.append(("accessibility", t, T(f"{ax.settings_page()}（{ax.host_app()}）", f"{ax.settings_page()} ({ax.host_app()})", f"{ax.settings_page()}（{ax.host_app()}）") if t else
                    T(f"還沒授權：系統設定 > 隱私權與安全性 > {ax.settings_page()}，把「{ax.host_app()}」加進去打勾", f"Not allowed yet: in System Settings > Privacy & Security > {ax.settings_page()}, add and enable \"{ax.host_app()}\"",
@@ -837,6 +840,8 @@ def main(argv=None):
         main_error(UsageError(f"{e.filename or ''}: {e.strerror or e}"), as_json)
     except DeskError as e:
         main_error(e, as_json)
+    except Exception as e:
+        main_error(internal(e), as_json)
 
 
 def main_error(e, as_json):
