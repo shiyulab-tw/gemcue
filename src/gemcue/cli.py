@@ -285,7 +285,8 @@ def cmd_models(argv):
             continue
         for m in d["models"]:
             print(f"  {m['name']}" + (T("（目前）", " (current)", "（現在）") if m["selected"] else "") + 
-                  {True: "", False: T("（這個帳號不能用）", " (not available on this account)", "（このアカウントでは使えません）"), None: T("（還不確定能不能用）", " (not yet known)", "（使えるかどうか未確認）")}[m["usable"]])
+                  (T(f"（現在不能用：{m['unavailable']}）", f" (not available right now: {m['unavailable']})", f"（現在利用できません：{m['unavailable']}）") if m.get("unavailable") else
+                   {True: "", False: T("（這個帳號不能用）", " (not available on this account)", "（このアカウントでは使えません）"), None: T("（還不確定能不能用）", " (not yet known)", "（使えるかどうか未確認）")}[m["usable"]]))
         if not d["models"]:
             print(T("  沒有選單，這個帳號不能自訂模型", "  No menu; this account cannot choose a model", "  メニューがなく、このアカウントではモデルを選べません"))
         if d["efforts"]:
@@ -307,6 +308,9 @@ def cmd_config(argv):
                                                                  "Gemini がコマンドを実行する前の確認画面：auto はツールが許可し（既定）、ask は止めてエージェントに任せます"))
     ap.add_argument("--lang", choices=("auto", "zh", "en", "ja"), help=T("訊息與選單列用的語言：auto 跟著系統（預設）、zh 繁體中文、en 英文、ja 日文", "Language of messages and the menu bar app: auto follows the system (default), zh Traditional Chinese, en English, ja Japanese",
                                                                          "メッセージとメニューバーの言語：auto はシステム設定に従う（既定）、zh は繁体字中国語、en は英語、ja は日本語"))
+    ap.add_argument("--limit", choices=("next", "ask"), help=T("要用最快或最強的模型、但它額度用完時：next 改用下一個並講清楚（預設），ask 先不送、讓 agent 問使用者",
+                                                               "When the fastest or strongest model is at its usage limit: next uses the next one and says so (default), ask holds the job and has the agent ask the user",
+                                                               "最速または最強のモデルが上限に達したとき：next は次のモデルを使って知らせる（既定）、ask は送信せずエージェントがユーザーに確認する"))
     ap.add_argument("--unset", action="store_true", help=T("清掉這個類型的設定，回到內建預設", "Clear this type's setting and go back to the built-in default", "この種類の設定を消し、内蔵の既定に戻す"))
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
@@ -318,6 +322,8 @@ def cmd_config(argv):
         core.set_confirm(a.confirm)
     if a.lang:
         core.set_lang(a.lang)
+    if a.limit:
+        core.set_limit(a.limit)
     c = core.set_config(a.kind, a.model, a.effort, a.unset, a.mode) if a.kind else core.config()
     rows = {k: {"model": c.get(k, {}).get("model") or dm, "effort": c.get(k, {}).get("effort") or de,
                 "custom": k in c} for k, (dm, de) in core.KINDS.items()}
@@ -327,6 +333,7 @@ def cmd_config(argv):
     if a.json:
         rows["confirm"] = confirm
         rows["lang"] = c.get("lang", "auto")
+        rows["limit"] = c.get("limit", "next")
         rows["default"] = d
         rows["project"] = {**proj, "file": str(where)} if where else None
         print(dump({"status": "ok", **rows}, indent=2))
@@ -337,6 +344,7 @@ def cmd_config(argv):
     for k, r in rows.items():
         print(T(f"{k:6}  模型 {r['model']}，思考程度 {r['effort'] or '不適用'}", f"{k:6}  model {r['model']}, thinking level {r['effort'] or 'n/a'}", f"{k:6}  モデル {r['model']}、思考レベル {r['effort'] or '対象外'}") + (T("（使用者設定）", " (user setting)", "（ユーザー設定）") if r["custom"] else T("（內建預設）", " (built-in default)", "（内蔵の既定）")))
     print(T("確認框  ", "prompts  ", "確認画面  ") + {"auto": T("由工具按，按過的記在結果的 approved", "clicked by the tool, recorded in approved", "ツールが許可し、結果の approved に記録"), "ask": T("停下來交給 agent", "stop and hand to the agent", "止めてエージェントに任せる")}[confirm])
+    print(T("額度用完", "limits   ", "上限到達  ") + "  " + {"next": T("改用下一個模型並講清楚", "use the next model and say so", "次のモデルを使って知らせる"), "ask": T("先不送，讓 agent 問使用者", "hold the job and have the agent ask the user", "送信せず、エージェントがユーザーに確認する")}[c.get("limit", "next")])
     return 0
 
 
@@ -428,8 +436,8 @@ def cmd_init(argv):
     a = ap.parse_args(argv)
     if a.when_idle is not None and a.when_idle < 1:
         raise UsageError(T("--when-idle 至少 1 分鐘", "--when-idle must be at least 1 minute", "--when-idle は 1 分以上にしてください"))
-    if not 1 <= a.slots <= 10:
-        raise UsageError(T("--slots 要在 1 到 10 之間", "--slots must be between 1 and 10", "--slots は 1 から 10 の間で指定してください"))
+    if not 1 <= a.slots <= core.SLOTS_MAX:
+        raise UsageError(T(f"--slots 要在 1 到 {core.SLOTS_MAX} 之間", f"--slots must be between 1 and {core.SLOTS_MAX}", f"--slots は 1 から {core.SLOTS_MAX} の間で指定してください"))
     log = lambda m: print(f"[gemcue] {m}", file=sys.stderr, flush=True)
     ax.require_app()
     ax.require_running()

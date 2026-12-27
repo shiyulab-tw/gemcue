@@ -122,6 +122,12 @@ def _next(tool, code, res):
         return T("使用者暫停了 gemcue。不要重試，也不要自己恢復，先問使用者", "The user paused gemcue. Do not retry or resume it yourself; ask the user first", "ユーザーが gemcue を一時停止しています。再試行も再開もせず、先にユーザーに確認してください")
     if res.get("reason") == "gemini_not_running":
         return T("請使用者打開 Gemini，打開後再呼叫一次", "Ask the user to open Gemini, then call it again", "ユーザーに Gemini を開いてもらい、その後もう一度呼び出してください")
+    if res.get("reason") == "notice_open":
+        return T("請使用者在 Gemini 看過 Google 的說明再決定，之後呼叫 gemcue_wait（帶 job）。不要重送", "Ask the user to read Google's notice in Gemini and decide, then call gemcue_wait with job. Do not send again",
+                 "ユーザーに Gemini で Google の説明を読んで決めてもらい、その後 gemcue_wait を job 付きで呼び出してください。再送はしないでください")
+    if res.get("reason") == "usage_limit":
+        return T("把 Gemini 寫的原因（多半有幾點重設）告訴使用者，問他要等，還是換別的 model 重送", "Tell the user the reason Gemini gives (usually when the limit resets) and ask whether to wait or send again with another model",
+                 "Gemini が示した理由（多くはリセット時刻）をユーザーに伝え、待つか、別の model で送り直すかを確認してください")
     if res.get("reason") == "history_off":
         return T("請使用者在 Gemini 打開「Gemini 記錄」（步驟在 error），打開後再呼叫一次。不要替他打開", "Ask the user to turn on Gemini History (steps are in error), then call it again. Do not turn it on for them",
                  "ユーザーに Gemini の履歴をオンにしてもらい（手順は error）、その後もう一度呼び出してください。代わりにオンにしないでください")

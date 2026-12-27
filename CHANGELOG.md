@@ -2,6 +2,27 @@
 
 All notable changes to gemcue are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.3]
+
+### Added
+
+- Setting for when the strongest model reaches its usage limit: use the next one and say so, or hold the job and have the agent ask you. Right-click the menu bar icon, or run `gemcue config --limit next|ask`.
+
+### Changed
+
+- Up to 50 reserved chats instead of 10.
+- The uv install command points to the released version.
+- First setup says when it clicks Allow for the gemcue folder.
+
+### Fixed
+
+- When the strongest model reaches its usage limit, gemcue says which model it used instead and when the limit resets, and goes back to the strongest one afterwards. Before, it switched without saying so and stayed on the other model. If every usable model is at its limit, nothing is sent.
+- `gemcue init` replaces reserved chats that are no longer used, instead of leaving them to take up places.
+- If Google's Task mode notice stays open for 10 minutes, the job is kept so it can be picked up with `gemcue wait` instead of being sent twice.
+- After you accept the notice, gemcue waits longer for Gemini to start before deciding it was declined.
+- Short answers about language models are no longer mistaken for refusals.
+- When several chats in Gemini have the same title, such as replaced reserved chats, gemcue picks the right one.
+
 ## [0.1.2]
 
 ### Fixed

@@ -54,7 +54,7 @@ Gemini 的視窗被其他視窗蓋住、縮到最小或隱藏時都能使用。G
 使用 uv 時需要 git，全新的 Mac 請先執行 `xcode-select --install` 安裝 Command Line Tools。接著執行：
 
 ```bash
-uv tool install git+https://github.com/shiyulab-tw/gemcue
+uv tool install git+https://github.com/shiyulab-tw/gemcue@v0.1.3
 ```
 
 安裝後執行：
@@ -121,7 +121,7 @@ claude mcp add gemcue -- gemcue mcp
 
 設定好之後，點選圖示可以查看進行中與排隊的件數、最多 3 件的專案名稱。Gemini 沒有開啟或權限被關掉時，也會在這裡提醒。小卡不顯示送出的內容。
 
-「暫停送件」會停止送出所有 agent 的新工作，已經送出的工作仍會完成，結果也會取回。暫停會持續到選擇「恢復送件」為止，重新開機後也一樣。在圖示上按右鍵，可以設定登入時自動開啟，或結束 gemcue；結束後圖示消失，不影響送件。
+「暫停送件」會停止送出所有 agent 的新工作，已經送出的工作仍會完成，結果也會取回。暫停會持續到選擇「恢復送件」為止，重新開機後也一樣。在圖示上按右鍵，可以設定登入時自動開啟、語言，以及最強的模型額度用完時要改用下一個還是先問你，也可以結束 gemcue；結束後圖示消失，不影響送件。
 
 用 uv 安裝時沒有圖示，可以改用指令：`gemcue pause` 暫停、`gemcue resume` 恢復、`gemcue status` 查看狀態。
 

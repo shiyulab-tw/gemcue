@@ -6,10 +6,11 @@ from pathlib import Path
 
 HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE.parent / "src"))
+from gemcue import __version__
 from gemcue.words import pieces
 
 REPO = "https://github.com/shiyulab-tw/gemcue"
-GET = f"uv tool install git+{REPO}"
+GET = f"uv tool install git+{REPO}@v{__version__}"
 SITE = "https://shiyulab-tw.github.io/gemcue/"
 DEFAULT = "gemcue config default --mode chat --model strongest --effort medium"
 FONTS = {"zh-Hant": "Noto+Sans+TC", "en": "Noto+Sans", "ja": "Noto+Sans+JP"}

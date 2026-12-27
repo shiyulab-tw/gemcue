@@ -1,11 +1,11 @@
 import AppKit
 import ServiceManagement
 
-func savedLang() -> String? {
+func saved(_ key: String) -> String? {
     let f = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/gemcue/config.json")
-    let d = (try? Data(contentsOf: f)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
-    return (d?["lang"] as? String).flatMap { ["zh", "en", "ja"].contains($0) ? $0 : nil }
+    return ((try? Data(contentsOf: f)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any])?[key] as? String
 }
+func savedLang() -> String? { saved("lang").flatMap { ["zh", "en", "ja"].contains($0) ? $0 : nil } }
 func pickLang() -> String {
     let v = (ProcessInfo.processInfo.environment["GEMCUE_LANG"] ?? savedLang() ?? Locale.preferredLanguages.first ?? "en").lowercased()
     return v.hasPrefix("zh") ? "zh" : v.hasPrefix("ja") ? "ja" : "en"
@@ -540,9 +540,18 @@ final class Menu: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func options(_ b: NSStatusBarButton) {
         pop.performClose(nil)
+        optionsMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: b.bounds.height + 5), in: b)
+    }
+    private func optionsMenu() -> NSMenu {
         let m = NSMenu()
         let login = m.addItem(withTitle: T("登入時自動開啟", "Open at login", "ログイン時に開く"), action: #selector(flipLogin), keyEquivalent: ""); login.target = self
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        let limit = m.addItem(withTitle: T("模型額度用完時", "When a model reaches its limit", "モデルが上限に達したとき"), action: nil, keyEquivalent: ""), ways = NSMenu()
+        for (id, name) in [("next", T("改用下一個模型，並告訴我", "Use the next model and tell me", "次のモデルを使い、知らせる")), ("ask", T("先不送，由 agent 問我", "Hold the job and have my agent ask me", "送信せず、エージェントが確認する"))] {
+            let i = ways.addItem(withTitle: name, action: #selector(flipLimit), keyEquivalent: "")
+            i.target = self; i.representedObject = id; i.state = (id == "ask") == (saved("limit") == "ask") ? .on : .off
+        }
+        limit.submenu = ways
         let tongue = m.addItem(withTitle: T("語言", "Language", "言語"), action: nil, keyEquivalent: ""), sub = NSMenu()
         tongue.image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
         for (id, name) in [("auto", T("跟隨系統", "Follow System", "システム設定に従う")), ("zh", "繁體中文"), ("en", "English"), ("ja", "日本語")] {
@@ -552,7 +561,11 @@ final class Menu: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         tongue.submenu = sub
         m.addItem(.separator())
         m.addItem(withTitle: T("結束 gemcue", "Quit gemcue", "gemcue を終了"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
-        m.popUp(positioning: nil, at: NSPoint(x: 0, y: b.bounds.height + 5), in: b)
+        return m
+    }
+    @objc private func flipLimit(_ i: NSMenuItem) {
+        guard let id = i.representedObject as? String else { return }
+        gemcue(["config", "--limit", id, "--json"], on: serial) { _ in }
     }
     @objc private func flipLang(_ i: NSMenuItem) {
         guard let id = i.representedObject as? String else { return }

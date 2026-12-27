@@ -63,6 +63,11 @@ class NotRunning(NotReady):
     reason = "gemini_not_running"
 
 
+class NoticeOpen(NotReady):
+    reason = "notice_open"
+    sent = True
+
+
 class HistoryOff(NotReady):
     reason = "history_off"
 
@@ -77,6 +82,10 @@ class NeedsInput(DeskError):
 
 class Unavailable(DeskError):
     code = 5
+
+
+class UsageLimit(Unavailable):
+    reason = "usage_limit"
 
 
 class Declined(Unavailable):

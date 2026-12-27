@@ -54,7 +54,7 @@ It is fine to stop halfway. Click the menu bar icon and press the main button on
 The uv method needs git; on a new Mac, run `xcode-select --install` first to get the Command Line Tools. Then run:
 
 ```bash
-uv tool install git+https://github.com/shiyulab-tw/gemcue
+uv tool install git+https://github.com/shiyulab-tw/gemcue@v0.1.3
 ```
 
 After installing, run:
@@ -121,7 +121,7 @@ While setup is unfinished, click the icon and press the main button on the card 
 
 Once set up, click the icon to see how many jobs are running and queued, up to 3 of them by project name. It also tells you when Gemini is closed or permission is off. What was sent is never shown.
 
-**Pause** blocks new jobs from every agent. Jobs already sent still finish and are collected. The pause lasts until you choose **Resume**, even after a restart. Right-click the icon to open it at login or to quit gemcue. Quitting removes only the icon; sending jobs is not affected.
+**Pause** blocks new jobs from every agent. Jobs already sent still finish and are collected. The pause lasts until you choose **Resume**, even after a restart. Right-click the icon to open it at login, choose the language, decide whether to use the next model or ask you first when the strongest one reaches its usage limit, or quit gemcue. Quitting removes only the icon; sending jobs is not affected.
 
 There is no icon when you install with uv. Use the commands instead: `gemcue pause`, `gemcue resume` and `gemcue status`.
 

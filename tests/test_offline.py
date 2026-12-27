@@ -476,10 +476,77 @@ class Pick(unittest.TestCase):
             except Unavailable as e:
                 return files, e
 
+    RESET = "用量額度將於 12月27日 上午6:27 重設"
+
+    def pick_from(self, menu, want, files, now="Helium", ticked=None):
+        btns, on, pressed, spent = [mock.Mock() for _ in menu], [now], [], {}
+        ui = mock.MagicMock()
+        ui.label.side_effect = lambda b: menu[btns.index(b)]
+        ui.attr.side_effect = lambda b, _: ticked is not None and b is btns[ticked]
+        def press(b, *a, **k):
+            pressed.append(menu[btns.index(b)])
+            on[0] = core._key(pressed[-1])
+        ui.press.side_effect = press
+        with mock.patch.object(core, "_load", lambda n, d: files.get(n, d)), mock.patch.object(core, "_save", files.__setitem__), mock.patch.object(core, "_current", lambda _: on[0]), \
+                mock.patch.object(core, "_open_menu", lambda _: (btns, None)), mock.patch.object(core, "_close_menu"), mock.patch.object(core.time, "sleep"):
+            try:
+                out = core.select_model(ui, want, spent)
+            except Unavailable as e:
+                out = e
+        return out, spent, pressed
+
+    def test_strongest_falls_back_and_comes_back(self):
+        files = {"models.json": {"Helium": True, "Neon": True}}
+        used_up = [self.NEW[1], f"深入分析、{self.RESET}", self.NEW[3]]
+        self.assertEqual(self.pick_from(self.NEW[1:], "strongest", files, ticked=0)[2], ["深入分析、Neon"])
+        out, spent, pressed = self.pick_from(used_up, "strongest", files, now="自動")
+        self.assertEqual((spent, pressed), ({"Neon": self.RESET}, ["全天候貼心協助、Helium"]))
+        self.assertEqual(self.pick_from(self.NEW[1:], "strongest", files, now="Helium", ticked=0)[2], ["深入分析、Neon"])
+
+    def test_hold_and_ask_when_used_up(self):
+        files = {"models.json": {"Helium": True, "Neon": True}, "titles.json": {"深入分析": "Neon"}, "config.json": {"limit": "ask"}}
+        menu = [self.NEW[1], f"深入分析、{self.RESET}", self.NEW[3]]
+        out, spent, pressed = self.pick_from(menu, "strongest", files, now="自動")
+        self.assertIsInstance(out, errors.UsageLimit)
+        self.assertEqual((spent, pressed), ({}, []))
+        for word in ("Neon", "上午6:27", "Helium"):
+            self.assertIn(word, str(out))
+        self.assertEqual(self.pick_from(menu, "fastest", files, now="自動")[2], ["全天候貼心協助、Helium"])
+
+    def test_limit_setting(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(core, "STATE", Path(d)):
+            for how in ("ask", "next"):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    cli.cmd_config(["--limit", how, "--json"])
+                self.assertEqual((json.loads(out.getvalue())["limit"], core.config()["limit"]), (how, how))
+
+    def test_already_used_up_the_first_time(self):
+        files = {"models.json": {"Helium": True, "Neon": True, "深入分析": False}}
+        self.pick_from([self.NEW[1], f"深入分析、{self.RESET}", self.NEW[3]], "strongest", files, ticked=0)
+        self.assertNotIn("tops.json", files)
+        self.assertEqual(self.pick_from(self.NEW[1:], "strongest", files, ticked=0)[2], ["深入分析、Neon"])
+
+    def test_all_used_up_is_not_sent(self):
+        files = {"models.json": {"Helium": True, "Neon": True, "自動": True}, "titles.json": {"全天候貼心協助": "Helium", "深入分析": "Neon"}}
+        menu = [f"自動、{self.RESET}", f"全天候貼心協助、{self.RESET}", f"深入分析、{self.RESET}", self.NEW[3]]
+        for want in ("strongest", "fastest", "neon"):
+            out, _, pressed = self.pick_from(menu, want, files, now="自動")
+            self.assertIsInstance(out, errors.UsageLimit, want)
+            self.assertIn("上午6:27", str(out))
+            self.assertEqual((out.code, out.reason, pressed), (5, "usage_limit", []))
+
+    def test_other_languages(self):
+        with mock.patch.object(core, "_load", lambda n, d: {"Deep analysis": "Neon"} if n == "titles.json" else d), mock.patch.object(core, "_save"):
+            menu = ["Auto, Adjusts replies to your needs", "Everyday help, Helium", "Deep analysis, Usage limit resets on Dec 27, 6:27 AM"]
+            self.assertEqual(core._spent(menu), {"Neon": "Usage limit resets on Dec 27, 6:27 AM"})
+            self.assertEqual([core._key(x) for x in menu], ["Auto", "Helium", "Neon"])
+            self.assertEqual(core._spent(self.NEW), {})
+
     def test_switch_model_is_confirmed_on_screen(self):
         files, old = self.choose("fastest", "Helium 高")
         self.assertEqual(old, "Neon")
-        self.assertEqual(files["tiers.json"]["fastest"], "Helium")
+        self.assertEqual(files["tops.json"]["fastest"], "Helium")
         files, old = self.choose("Carbon", "C 高")
         self.assertEqual(old, "Neon")
         for same in ("Neon 高", "模型", ""):
@@ -583,8 +650,9 @@ class Jobs(unittest.TestCase):
             return check
         with mock.patch.object(core, "UI", return_value=ui), mock.patch.object(core, "_row", lambda *_: True), \
                 mock.patch.object(core, "_draft", return_value=None), mock.patch.object(core, "open_composer"), \
+                mock.patch.object(core, "_rows", return_value=[]), \
                 mock.patch.object(core, "attach"), mock.patch.object(core, "submit", lambda _ui, p, at_desk=False, track=None: built.append(p)), \
-                mock.patch.object(core, "_chat_id", side_effect=DeskError("抓不到") if chat_fails else lambda _ui: f"new-{len(built)}"), \
+                mock.patch.object(core, "_chat_id", side_effect=DeskError("抓不到") if chat_fails else lambda _ui, _seen: f"new-{len(built)}"), \
                 mock.patch.object(core.files, "ROOT", Path(self.t.name) / "stage"), mock.patch.object(core, "_guard", guard), \
                 mock.patch.object(core, "_not_ready", side_effect=not_ready or (lambda idle: None)), \
                 mock.patch("gemcue.ax.front_bundle", side_effect=fronts or (lambda: "com.apple.Terminal")), \
@@ -597,6 +665,14 @@ class Jobs(unittest.TestCase):
             finally:
                 self.ui = ui
         return built
+
+    def test_init_rebuilds_retired_chats_only(self):
+        self.slots(**{"slot-1": None, "slot-2": None, "slot-3": None})
+        core._set_slot("slot-2", retired=True, owner="/proj/a")
+        self.assertEqual(len(self.idle_init()), 1)
+        now = core.slots()
+        self.assertEqual([now[f"slot-{i}"]["chat"] for i in (1, 2, 3)], ["c-slot-1", "new-1", "c-slot-3"])
+        self.assertFalse(now["slot-2"].get("retired") or now["slot-2"].get("owner"))
 
     def test_idle_init_gives_up_after_three_screen_failures(self):
         with self.assertRaises(DeskError) as e:
@@ -891,7 +967,7 @@ class Jobs(unittest.TestCase):
         with mock.patch.object(core, "_current", lambda _: "Neon 高"), \
              mock.patch.object(core, "_open_menu", side_effect=AssertionError("不該開選單")):
             self.assertEqual(core.select_model(ui, "Neon"), "Neon")
-            core._save("tiers.json", {"strongest": "4 Neon"})
+            core._save("tops.json", {"strongest": "4 Neon"})
             self.assertEqual(core.select_model(ui, "strongest"), "4 Neon")
         with mock.patch.object(core, "_current", lambda _: "4 Carbon"), \
              mock.patch.object(core, "_open_menu", side_effect=RuntimeError("開了選單")):
@@ -980,7 +1056,7 @@ class Jobs(unittest.TestCase):
         with self.assertRaises(NotReady) as c:
             self.take("/proj/c")
         self.assertEqual((c.exception.code, c.exception.reason), (3, "no_spare_chat"))
-        self.assertIn("--slots 3", str(c.exception))
+        self.assertIn("--slots 2", str(c.exception))
         from gemcue import mcp
         self.assertNotIn("gemcue_doctor", mcp._next("gemcue_send", 3, {"reason": "no_spare_chat"}))
 
@@ -1145,7 +1221,8 @@ class TaskNotice(unittest.TestCase):
 
     def test_gives_up_when_nobody_answers(self):
         err, ui, value, _, mark = self.run_submit("hi", pages=5000)
-        self.assertIsInstance(err, NotReady)
+        self.assertIsInstance(err, errors.NoticeOpen)
+        self.assertEqual((err.code, err.sent), (3, True))
         self.assertEqual((ui.press.call_count, value), (1, "hi"))
         mark.assert_called_once_with("hi")
 
@@ -1174,7 +1251,7 @@ class FolderAccess(unittest.TestCase):
         ui.wait.side_effect = lambda fn, *a, **k: fn()
         ui.press.side_effect = lambda e, *a, **k: pressed.append(e)
         with mock.patch.object(core, "names", lambda *k: {"允許"} if "CONNECTED_FOLDERS_ALLOW_BUTTON" in k else {"移除"}), mock.patch.object(core.time, "sleep"):
-            core.attach(ui, stage)
+            self.assertIs(core.attach(ui, stage), True)
         return pressed
 
     def test_allow_is_pressed_for_our_folder(self):
@@ -1215,7 +1292,7 @@ class Refusals(unittest.TestCase):
             "我只是文字型 AI，這件事無法幫忙。", "我只是個語言模型，對這個內容無法了解或回應，所以無法幫上忙。",
             "I'm just a language model, so I can't help you with that.", "I'm a text-based AI and that is outside of my capabilities.",
             "私は言語モデルとして設計されているため、お手伝いできません。")
-    ANSWERS = ("台灣最高的山是玉山主峰，海拔高度為 3,952 公尺。", "我是 Google 訓練的大型語言模型。", "大型語言模型是用大量文字訓練出來的系統。", "這個函式無法處理空字串。",
+    ANSWERS = ("語言模型無法連上網路，所以不知道今天的天氣。", "這段程式超出範圍會丟錯，跟語言模型無關。", "台灣最高的山是玉山主峰，海拔高度為 3,952 公尺。", "我是 Google 訓練的大型語言模型。", "大型語言模型是用大量文字訓練出來的系統。", "這個函式無法處理空字串。",
                "I'm a large language model, trained by Google.", "You can't call this function twice.", "", None,
                "語言模型無法保證每次輸出相同。" + "如果需要固定的結果，可以把溫度調到零，並固定亂數種子與版本。" * 6)
 
@@ -1224,6 +1301,12 @@ class Refusals(unittest.TestCase):
             self.assertTrue(core.refused(t), t)
         for t in self.ANSWERS:
             self.assertFalse(core.refused(t), t)
+
+    def test_questions_about_ai_are_not_judged(self):
+        self.assertTrue(core.refused(self.SEEN[0], "台灣最高的山是哪一座"))
+        for asked in ("解釋什麼是語言模型", "你是 AI 嗎", "What can a language model not do?"):
+            self.assertFalse(core.refused(self.SEEN[0], asked), asked)
+        self.assertTrue(core.refused(self.SEEN[0], "check MAIN and email"))
 
     def test_exit_code(self):
         for extra, code in (({}, 8), ({"created": ["a.txt"]}, 0)):
@@ -1239,7 +1322,76 @@ class Refusals(unittest.TestCase):
         self.assertIn("task", mcp._next("gemcue_send", 8, {"status": "refused", "job": "a", "sent": True}))
 
 
+class SameTitle(unittest.TestCase):
+    def ui(self, *rows, title="gemcue slot-1"):
+        ui = mock.MagicMock()
+        ui.title.return_value = title
+        ui.ident.side_effect = lambda b: b[0]
+        ui.label.side_effect = lambda b: b[1]
+        ui.attr.side_effect = lambda b, name: True if b[2] else None
+        def wait(fn, timeout, what, every=0.3):
+            for _ in range(60):
+                if (got := fn()):
+                    return got
+                self.now += 0.3
+            raise DeskError("等不到")
+        ui.wait.side_effect = wait
+        self.now = 0.0
+        for p in (mock.patch.object(core, "_rows", side_effect=lambda _ui: iter(self.rows)), mock.patch.object(core.time, "monotonic", side_effect=lambda: self.now),
+                  mock.patch.object(core.time, "sleep"), mock.patch.object(core, "_hands_off"), mock.patch.object(core, "_here", return_value=True)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.rows = list(rows)
+        return ui
+
+    def test_new_chat_is_the_selected_one(self):
+        ui = self.ui(("old", "gemcue slot-1", False), ("new", "gemcue slot-1", True))
+        self.assertEqual(core._chat_id(ui), "new")
+
+    def test_chats_that_were_there_before_are_skipped(self):
+        ui = self.ui(("old", "gemcue slot-1", True))
+        with self.assertRaises(DeskError):
+            core._chat_id(ui, {"old"})
+        self.rows.insert(0, ("new", "gemcue slot-1", False))
+        self.assertEqual(core._chat_id(ui, {"old"}), "new")
+
+    def test_waits_for_the_new_row(self):
+        ui = self.ui(("old", "gemcue slot-1", False))
+        real = ui.wait.side_effect
+        def wait(fn, *a, **kw):
+            self.assertIsNone(fn())
+            self.rows.insert(0, ("new", "gemcue slot-1", True))
+            return real(fn, *a, **kw)
+        ui.wait.side_effect = wait
+        self.assertEqual(core._chat_id(ui), "new")
+
+    def test_go_leaves_a_chat_with_the_same_title(self):
+        st = {"id": "a", "chat": "new", "stage": "/x/slot-1"}
+        ui = self.ui(("new", "gemcue slot-1", False), ("old", "gemcue slot-1", True))
+        def press(b, *a, **kw):
+            self.rows = [(i, t, i == b[0]) for i, t, _ in self.rows]
+        ui.press.side_effect = press
+        core._go(ui, st)
+        self.assertEqual([r[0] for r in self.rows if r[2]], ["new"])
+        ui.press.reset_mock()
+        core._go(ui, st)
+        ui.press.assert_not_called()
+
+    def test_go_without_selected_state(self):
+        ui = self.ui(("new", "gemcue slot-1", False))
+        core._go(ui, {"id": "a", "chat": "new", "stage": "/x/slot-1"})
+        ui.press.assert_not_called()
+
+
 class ReadmeExamples(unittest.TestCase):
+    def test_install_command_is_pinned_to_this_version(self):
+        from gemcue import __version__
+        root, want = Path(__file__).parent.parent, f"git+https://github.com/shiyulab-tw/gemcue@v{__version__}"
+        for f in ("README.md", "README.en.md", "README.ja.md", "site/index.html", "site/en/index.html", "site/ja/index.html"):
+            text = (root / f).read_text(encoding="utf-8")
+            self.assertGreaterEqual(text.count(want), 1, f)
+            self.assertEqual(text.count("git+https://github.com/shiyulab-tw/gemcue"), text.count(want), f)
+
     ROOT = Path(__file__).resolve().parents[1]
 
     def run_line(self, line, d, sent):
@@ -2410,7 +2562,7 @@ class WindowStaysDown(unittest.TestCase):
         core.save_job({"id": "m8", "cwd": "/", "folder": str(src), "pending": bool(busy_for), "pid": os.getpid(), "started": self.clk[0], "sent": self.clk[0]})
         g, free_at = WindowGemini(self.clk, stage), self.clk[0] + busy_for
 
-        def choose(ui, want, effort, old, given=()):
+        def choose(ui, want, effort, old, given=(), spent=None):
             if want == ui.model:
                 return
             if core._minimized(ui):
@@ -3524,7 +3676,7 @@ class FetchScreen(unittest.TestCase):
         ps = [mock.patch.object(core_, "STATE", d), mock.patch.object(core_, "UI", return_value=ui), mock.patch.object(F.Path, "home", return_value=home),
               mock.patch.object(F.time, "sleep"), mock.patch("gemcue.ax.screen_locked", return_value=False)]
         if realgo:
-            ps += [mock.patch.object(core_, "_row", return_value={"l": "t"}), mock.patch.object(core_, "same_chat", return_value=True),
+            ps += [mock.patch.object(core_, "_row", return_value={"l": "t"}), mock.patch.object(core_, "_rows", return_value=[]), mock.patch.object(core_, "same_chat", return_value=True),
                    mock.patch.object(core_, "_here", return_value=True)]
         else:
             ps += [mock.patch.object(core_, "_go")]

@@ -95,6 +95,7 @@ Add `--json` (same as `--output-format json`). Every subcommand supports `--json
 - `asking`: the text of a prompt the tool does not recognize and left waiting
 - `held_back`: files that look like secrets and were not sent
 - `gemini_decided`: what this account cannot choose and Gemini decided instead (`model`, `effort`). When present, do not claim the job used a specific model or thinking level
+- `model_unavailable`: models that were wanted but are not available right now, with the reason Gemini gives (usually when the usage limit resets). The job used the one in `model` instead; tell the user
 - `not_restored`: original settings (model or thinking level) that could not be restored. Tell the user if present
 - `backup`: where the originals were saved before writing back
 - `model`, `folder`, `stage`, `seconds`
@@ -111,7 +112,7 @@ To get a collected reply again without touching Gemini, run `gemcue read ID --js
 | 5 | This account lacks that model, thinking level or mode | Drop `--model` and `--effort` and send again; only report back if the user chose them |
 | 6 | Waited longer than `--queue` seconds: the user kept using Gemini, or all reserved chats were busy; `reason` `locked` means the screen stayed locked longer than `--lock-wait` seconds | The job was not sent. Follow the message and send later |
 | 7 | Done, but the reply has generated images, files or audio that stayed in the Gemini chat and did not reach the folder; `attachments` gives the counts | Read the text reply as usual. Do not send again. Save the images as files with `gemcue fetch ID --json`; `saved` lists the paths. It waits for a 1-second pause in the user's typing; each image takes the keyboard for about 0.4 seconds, and it leaves Gemini alone while the user is looking at it. Images already saved are skipped. If it stops early because the user is busy, the result has `left` (images remaining) and `stopped` (why); just run it again. What it cannot get (images after the first in a merged card, files, audio) is named in `error`; ask the user to save those from this job's chat in Gemini |
-| 8 | Gemini refused: `reply` is only a stock line such as "I'm just a language model and can't help with that" | There is no answer, so do not treat it as a result. Asking again with a different `--model` or with `--mode task` often works. It uses more quota, so check with the user unless they already said to |
+| 8 | Gemini refused: `reply` is only a stock line such as "I'm just a language model and can't help with that" (recognized in Chinese, English and Japanese) | There is no answer, so do not treat it as a result. Asking again with a different `--model` or with `--mode task` often works. It uses more quota, so check with the user unless they already said to |
 | 124 | Waited too long | Keep waiting with `gemcue wait --job ID`; do not send again |
 | 128 and above | Interrupted | Pick it up with `gemcue wait --job ID`; do not send again |
 
