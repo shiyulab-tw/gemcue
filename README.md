@@ -54,7 +54,7 @@ Gemini 的視窗被其他視窗蓋住、縮到最小或隱藏時都能使用。G
 使用 uv 時需要 git，全新的 Mac 請先執行 `xcode-select --install` 安裝 Command Line Tools。接著執行：
 
 ```bash
-uv tool install git+https://github.com/shiyulab-tw/gemcue@v0.1.5
+uv tool install git+https://github.com/shiyulab-tw/gemcue@v0.1.6
 ```
 
 安裝後執行：

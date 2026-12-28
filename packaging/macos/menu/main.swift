@@ -58,6 +58,7 @@ struct Status: Decodable {
     var ready: Bool?
     var gemini_installed: Bool?, default_set: Bool?, text_only: Bool?
     var unset: Bool { ready == false && state != "paused" }
+    var able: Bool { accessibility && gemini_running }
     var step: Int {
         if state == "paused" { return 0 }
         if ready == false { return !accessibility ? 1 : gemini_installed == false || !gemini_running ? 2 : 3 }
@@ -336,7 +337,12 @@ final class Card: NSViewController {
         }
     }
 
-    func show(_ s: Status, note: String? = nil, slow: Bool = false, setup: Setup? = nil) {
+    func show(_ now: Status, note: String? = nil, slow: Bool = false, setup: Setup? = nil) {
+        var s = now, note = note
+        if s.state == "paused", !s.able {
+            s.state = "attention"
+            note = note ?? T("送件目前是暫停的，處理好之後可以在這裡恢復。", "Sending is paused. You can resume it here once this is fixed.", "送信は一時停止中です。上の問題を解決すると、ここで再開できます。")
+        }
         _ = view
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let name = setup.map { T("設定 \($0.step)／4", "Setup \($0.step)/4", "設定 \($0.step)/4") } ?? ["paused": T("已暫停", "Paused", "一時停止中"), "attention": T("需要處理", "Needs attention", "要対応"), "working": T("工作中", "Working", "作業中")][s.state] ?? T("閒置", "Idle", "待機中")
@@ -358,7 +364,7 @@ final class Card: NSViewController {
         }
         if slow {
             stack.addArrangedSubview(row(button(off ? T("正在暫停…", "Pausing…", "一時停止しています…") : T("正在恢復…", "Resuming…", "再開しています…"), "wait")))
-        } else if setup == nil || !s.unset && !off {
+        } else if s.able, setup == nil || !s.unset && !off {
             stack.addArrangedSubview(row(off ? button(T("恢復送件", "Resume", "送信を再開"), "resume", symbol: "play.fill") : button(T("暫停送件", "Pause", "送信を一時停止"), "pause", symbol: "pause.fill")))
         }
         view.layoutSubtreeIfNeeded()
@@ -378,6 +384,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         item.behavior = [.removalAllowed, .terminationOnRemoval]; item.isVisible = true
         item.button?.setAccessibilityLabel("gemcue")
         pop.contentViewController = card; pop.behavior = .transient; pop.animates = false; pop.appearance = NSAppearance(named: .aqua); pop.hasFullSizeContent = true; pop.delegate = self
+        if pop.responds(to: Selector(("setShouldHideAnchor:"))) { pop.setValue(true, forKey: "shouldHideAnchor") }
         card.act = { [weak self] in self?.handle($0) }
         if CommandLine.arguments.contains("--shot") { shoot(); return }
         draw(); refresh(); follow(); watchSelf()
@@ -392,6 +399,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func applicationWillTerminate(_ n: Notification) { if running?.isRunning == true { running?.terminate() } }
 
     func popoverDidClose(_ n: Notification) {
+        seat?.orderOut(nil)
         if finished { finished = false; draw() }
         if now.step == 0, failed != nil { failed = nil; draw() }
     }
@@ -445,8 +453,13 @@ final class Menu: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func advance() {
         if !loaded {
             loaded = true
-            if now.unset, CommandLine.arguments.contains("--installed") || !UserDefaults.standard.bool(forKey: "guided") { guiding = true }
-            UserDefaults.standard.set(true, forKey: "guided")
+            let installed = CommandLine.arguments.contains("--installed"), new = UserDefaults.standard.string(forKey: "seen") != appVersion
+            if now.unset, installed || !UserDefaults.standard.bool(forKey: "guided") { guiding = true }
+            else if !now.unset, installed || new, now.state != "paused" {
+                if !now.accessibility { guiding = true; last = 1; grant() }
+                else if installed || now.state == "attention" { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.reveal() } }
+            }
+            UserDefaults.standard.set(true, forKey: "guided"); UserDefaults.standard.set(appVersion, forKey: "seen")
         }
         if busy != 0 { return }
         let step = now.step
@@ -458,7 +471,10 @@ final class Menu: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         case 3: setUpChats(after: was == 2 ? 5 : 0); reveal()
         case 2, 4: reveal()
         default:
-            if was > 0, now.ready == true, now.default_set != false { guiding = false; finished = true; reveal() }
+            if was > 0, now.ready == true, now.default_set != false {
+                guiding = false; finished = now.accessibility && now.gemini_running
+                if now.accessibility { reveal() }
+            }
         }
     }
 
@@ -469,9 +485,26 @@ final class Menu: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func reveal() {
-        guard !pop.isShown, let b = item.button else { return }
-        draw(); pop.contentSize = card.preferredContentSize
-        pop.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
+        if pop.isShown { return }
+        draw(); show()
+    }
+
+    private var squeezed: Bool {
+        guard let w = item.button?.window, let s = w.screen ?? NSScreen.main else { return true }
+        if let right = s.auxiliaryTopRightArea, w.frame.midX < right.minX { return true }
+        return s.visibleFrame.maxY < s.frame.maxY && !w.occlusionState.contains(.visible)
+    }
+    private var seat: NSWindow?
+
+    private func show() {
+        pop.contentSize = card.preferredContentSize
+        if !squeezed, let b = item.button { pop.show(relativeTo: b.bounds, of: b, preferredEdge: .minY); return }
+        guard let s = NSScreen.main else { return }
+        let w = seat ?? NSWindow(contentRect: NSRect(x: 0, y: 0, width: 2, height: 2), styleMask: .borderless, backing: .buffered, defer: false)
+        w.isReleasedWhenClosed = false; w.isOpaque = false; w.backgroundColor = .clear; w.ignoresMouseEvents = true; w.level = .statusBar
+        w.setFrameOrigin(NSPoint(x: s.visibleFrame.maxX - card.preferredContentSize.width / 2 - 12, y: s.visibleFrame.maxY - 2))
+        w.orderFrontRegardless(); seat = w
+        if let v = w.contentView { pop.show(relativeTo: v.bounds, of: v, preferredEdge: .minY) }
     }
 
     func grant() {
@@ -544,7 +577,9 @@ final class Menu: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         keepLooking()
         let done = finished && setup == nil ? (now.text_only == true ? T("只能送純文字。叫你的 agent 執行 gemcue guide 就會用。", "Plain text only. Tell your agent to run gemcue guide.", "送れるのはテキストだけです。エージェントに\n「gemcue guide」の実行を頼むと使えます。")
                                                                   : T("設定完成。叫你的 agent 執行 gemcue guide 就會用。", "All set. Tell your agent to run gemcue guide.", "設定が完了しました。エージェントに\n「gemcue guide」の実行を頼むと使えます。")) : nil
-        card.show(now, note: note ?? done, slow: slow, setup: setup)
+        let hidden = squeezed && setup == nil ? T("選單列放不下 gemcue 的圖示。之後要看這張小卡，請打開「應用程式」裡的 gemcue。", "The menu bar has no room for the gemcue icon. To see this panel again, open gemcue from Applications.",
+                                                  "メニューバーに gemcue のアイコンを表示する空きがありません。この画面をもう一度見るには、「アプリケーション」の gemcue を開いてください。") : nil
+        card.show(now, note: note ?? done ?? hidden, slow: slow, setup: setup)
         if pop.isShown { pop.contentSize = card.preferredContentSize }
     }
 
@@ -619,9 +654,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         guard let b = item.button else { return }
         if let e = NSApp.currentEvent, e.type == .rightMouseUp || e.modifierFlags.contains(.control) { options(b); return }
         if pop.isShown { pop.performClose(nil); return }
-        note = nil; draw(); refresh()
-        pop.contentSize = card.preferredContentSize
-        pop.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
+        note = nil; draw(); refresh(); show()
         pop.contentViewController?.view.window?.makeKey()
     }
 

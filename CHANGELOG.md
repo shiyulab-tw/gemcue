@@ -2,6 +2,16 @@
 
 All notable changes to gemcue are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.6]
+
+### Fixed
+
+- On Macs with a notch or a full menu bar, macOS can hide the gemcue icon. The panel then opened below the menus of the app in front. It now opens at the top right of the screen and says why the icon is missing.
+- After installing or updating on a Mac where gemcue was already set up but its permission is missing, gemcue now opens the permission page and guides you. Before, nothing appeared.
+- After installing, the panel opens once so you can see that gemcue is running.
+- The panel no longer has an arrow, which pointed at nothing when the icon was hidden.
+- The panel shows Pause and Resume only when gemcue can send jobs. While the permission is off or Gemini is closed, it shows only the button for the step you need to take first.
+
 ## [0.1.5]
 
 ### Added
