@@ -24,7 +24,10 @@ TEXT = {
         "sub": "用你原本的 Gemini 帳號，不需要 API 金鑰。Claude Code、Codex，以及其他能執行指令的 agent 都可以使用。",
         "copy": ("複製", "已複製"),
         "get": ("下載安裝檔", "或用 uv 安裝"),
-        "need": "需要 Apple 晶片的 Mac（macOS 15 以上）與已登入的 Gemini 桌面版。gemcue 操作的是桌面版 App，跟 Google 的 Gemini CLI 是不同的工具。",
+        "need": "需要 Apple 晶片的 Mac（macOS 15 以上）與已登入的 Gemini 桌面版。",
+        "video": ('30 秒看完怎麼用', 'agent 一次送出四件工作，Gemini 在背景做，你繼續寫程式。',
+                  [('改介面文案', '把技術用語換成使用者看得懂的說法'), ('翻譯', '同一份介面文字翻成英文和日文'), ('看截圖', '指出畫面該改的地方，存成檔案'), ('做圖', '生成照片，再用 `gemcue fetch` 存進專案')],
+                  '示意畫面，等待時間有縮短。有聲音和字幕。', 'gemcue 使用示範影片，30 秒'),
         "demo_label": "示範：送出一份文案，取回三項修改建議",
         "demo": ('gemcue -p "審這份文案，指出不自然的句子" --file 文案.md',
                  "[gemcue] 這一件用：對話模式、模型 strongest、思考程度 medium（全機預設）",
@@ -51,15 +54,15 @@ TEXT = {
                   ("登入時自動開啟", "在圖示上按右鍵設定。不需要圖示時也從這裡結束，不影響送件。"),
                   ("使用 uv 安裝時", "沒有圖示，改用 `gemcue pause`、`gemcue resume`、`gemcue status`。")]),
         "agents": ("其他連接方式", "agent 不支援 skill 時，選下面一種。",
-                   [("讀 AGENTS.md", "Codex、GitHub Copilot、Cursor、opencode。在專案裡執行。", "gemcue agents-md --write"),
-                    ("支援 MCP", "印出各家 agent 的設定片段，把對應的那段貼進去。", "gemcue mcp --print-config"),
+                   [("讀 AGENTS.md", "GitHub Copilot、Cursor、opencode。在專案裡執行。", "gemcue agents-md --write"),
+                    ("支援 MCP", "Codex 用這一種。印出各家 agent 的設定片段，把對應的那段貼進去。", "gemcue mcp --print-config"),
                     ("其他 agent", "能執行指令即可使用。請先讓它讀完整的使用規則。", "gemcue guide")]),
         "install": ("安裝步驟", "用安裝檔安裝，裝完 gemcue 會自動開啟並帶你設定，不需要終端機。uv 版照同樣的順序執行指令。",
                     [("安裝", f"[下載安裝檔]({REPO}/releases/latest)並打開，雙擊裡面的安裝檔後依畫面安裝，裝完 gemcue 會自動開啟，選單列出現圖示。不需要另外安裝 Python 或 uv。也可以用 uv 執行下面這一行安裝，需要 git，沒有選單列圖示。", GET),
                      ("開啟權限", "安裝檔版會直接打開系統設定的「裝置控制和資料取用」那一頁（較早的 macOS 叫「輔助使用」）並浮出權限小卡，把清單裡 gemcue 的開關打開，小卡就自動關閉。uv 版執行下面這一行，打開同一頁後，開啟執行指令的 App。", "gemcue init"),
                      ("開啟 Gemini 並建立對話", "安裝檔版按「開啟 Gemini」登入，還沒安裝就按「下載 Gemini」。需要時點一下 Gemini 的視窗，gemcue 會建立 3 個專用對話，並代為按下存取 `~/Gemcue` 的「允許」。uv 版請先開啟並登入 Gemini，這些工作由 `init` 完成。", ""),
                      ("套用建議設定", "安裝檔版按「使用建議設定」，uv 版執行下面這一行：一般對話、最強模型、中等思考。免費帳號也需要設定，模型會由 Gemini 自動決定。", DEFAULT),
-                     ("為 agent 安裝 skill", "安裝後，Claude Code、Codex、GitHub Copilot 可以直接呼叫 gemcue，所有專案都適用。", "gemcue skill --install")],
+                     ("為 agent 安裝 skill", "安裝後，Claude Code、GitHub Copilot 可以直接呼叫 gemcue，所有專案都適用。", "gemcue skill --install")],
                     ["安裝檔版中途關掉，點選單列圖示，按小卡上的主按鈕，就會回到還沒完成的步驟。",
                      "uv 版不在電腦前時，可以改用 `gemcue init --when-idle`。電腦閒置滿 5 分鐘後會自動完成第 3 步，結束後切回原本的視窗。途中只要使用鍵盤或滑鼠，做完目前這一步就會停止，等下次閒置再繼續。",
                      "任何步驟失敗時，都會列出原因。執行 `gemcue doctor` 可以隨時重新檢查。"]),
@@ -72,7 +75,10 @@ TEXT = {
         "sub": "It uses the Gemini account you already have. No API key. Works with Claude Code, Codex, or any agent that can run a command.",
         "copy": ("Copy", "Copied"),
         "get": ("Download the installer", "or install with uv"),
-        "need": "Needs an Apple silicon Mac (macOS 15 or later) and the Gemini desktop app, signed in. gemcue drives the desktop app and is not Google's Gemini CLI.",
+        "need": "Needs an Apple silicon Mac (macOS 15 or later) and the Gemini desktop app, signed in.",
+        "video": ('See it in 30 seconds', 'Your agent sends four jobs at once. Gemini works in the background while you keep coding.',
+                  [('UI copy', 'Turn technical wording into plain language'), ('Translations', 'Translate the same UI text into Spanish and Japanese'), ('UI review', 'Point out what needs fixing and save the feedback as a file'), ('Image', 'Generate a photo, then save it to your project with `gemcue fetch`')],
+                  'Simulated UI. Wait times shortened. Includes audio and captions.', 'gemcue demo video, 30 seconds'),
         "demo_label": "Demo: send a draft, get three edits back",
         "demo": ('gemcue -p "Point out the awkward sentences" --file copy.md',
                  "[gemcue] This job uses: Chat mode, model strongest, thinking level medium (machine default)",
@@ -99,7 +105,7 @@ TEXT = {
                   ("Open at login", "Right-click the icon to set it. Quit gemcue from the same menu when you do not need the icon; sending jobs is not affected."),
                   ("Installed with uv", "There is no icon. Use `gemcue pause`, `gemcue resume` and `gemcue status` instead.")]),
         "agents": ("Without skills", "If your agent does not support skills, pick one of these.",
-                   [("Reads AGENTS.md", "Codex, GitHub Copilot, Cursor, opencode. Run it inside the project.", "gemcue agents-md --write"),
+                   [("Reads AGENTS.md", "GitHub Copilot, Cursor, opencode. Run it inside the project.", "gemcue agents-md --write"),
                     ("Supports MCP", "Prints a settings snippet for each agent. Paste in the one you need.", "gemcue mcp --print-config"),
                     ("Any other agent", "All it needs is the ability to run commands. Have it read the full rules first.", "gemcue guide")]),
         "install": ("Install", "With the installer, gemcue opens by itself and walks you through setup, with no Terminal. With uv, run the commands in the same order.",
@@ -107,7 +113,7 @@ TEXT = {
                      ("Turn on access", "The installer version opens the Device Control and Data Access page in System Settings (Accessibility on earlier macOS versions) with a small permission card. Turn on gemcue in the list and the card closes. With uv, run the line below, then enable the app you run commands from on the same page.", "gemcue init"),
                      ("Open Gemini and set up chats", "In the installer version, click Open Gemini and sign in, or Download Gemini if it is not installed. Click the Gemini window when asked; gemcue creates 3 reserved chats and clicks Allow for `~/Gemcue`. With uv, open Gemini and sign in first; `init` then does the same.", ""),
                      ("Apply the suggested settings", "In the installer version, click Use suggested settings. With uv, run the line below: a regular chat, the strongest model, medium thinking. Free accounts need this too; Gemini then picks the model.", DEFAULT),
-                     ("Install the skill for your agent", "Claude Code, Codex and GitHub Copilot can then call gemcue directly, in every project.", "gemcue skill --install")],
+                     ("Install the skill for your agent", "Claude Code and GitHub Copilot can then call gemcue directly, in every project.", "gemcue skill --install")],
                     ["Stopped halfway in the installer version? Click the menu bar icon and press the main button on the card to carry on from the first unfinished step.",
                      "With uv and away from the computer? Run `gemcue init --when-idle`. After 5 minutes of inactivity it completes step 3 automatically and returns to your previous window. If you use the keyboard or mouse, it stops after the current step and resumes the next time your Mac is idle.",
                      "When a step fails, gemcue tells you what is wrong. Run `gemcue doctor` any time to check again."]),
@@ -120,7 +126,10 @@ TEXT = {
         "sub": "いつもの Gemini アカウントをそのまま使います。API キーは不要です。Claude Code、Codex のほか、コマンドを実行できるエージェントなら、どれでも使えます。",
         "copy": ("コピー", "コピー済み"),
         "get": ("インストーラをダウンロード", "または uv でインストール"),
-        "need": "Apple シリコン搭載の Mac（macOS 15 以降）と、ログイン済みの Gemini デスクトップアプリが必要です。gemcue が操作するのはデスクトップアプリで、Google の Gemini CLI とは別のツールです。",
+        "need": "Apple シリコン搭載の Mac（macOS 15 以降）と、ログイン済みの Gemini デスクトップアプリが必要です。",
+        "video": ('30 秒でわかる使い方', 'エージェントが 4 件のタスクをまとめて送信。Gemini がバックグラウンドで処理している間も、開発を続けられます。',
+                  [('文言修正', '専門用語をユーザーに伝わる表現に直す'), ('翻訳', '同じ UI テキストを英語と繁体字中国語に'), ('UI レビュー', '直すべき点を挙げてファイルに保存'), ('画像生成', '写真を生成してから、`gemcue fetch` でプロジェクトに保存')],
+                  '画面はイメージです。待ち時間は短縮しています。音声・字幕付きです。', 'gemcue の使い方動画、30 秒'),
         "demo_label": "デモ：原稿を送り、修正案を 3 つ受け取る",
         "demo": ('gemcue -p "この文章の不自然な箇所を指摘して" --file copy.md',
                  "[gemcue] This job uses: Chat mode, model strongest, thinking level medium (machine default)",
@@ -147,7 +156,7 @@ TEXT = {
                   ("ログイン時に開く", "アイコンを右クリックして設定します。アイコンが不要なときは同じメニューから終了できます。送信には影響しません。"),
                   ("uv を使った場合", "アイコンはありません。代わりに `gemcue pause`、`gemcue resume`、`gemcue status` を使ってください。")]),
         "agents": ("スキルを使わない場合", "スキルに対応していないエージェントでは、次のどれか 1 つを選んでください。",
-                   [("AGENTS.md を読む", "Codex、GitHub Copilot、Cursor、opencode。プロジェクト内で実行します。", "gemcue agents-md --write"),
+                   [("AGENTS.md を読む", "GitHub Copilot、Cursor、opencode。プロジェクト内で実行します。", "gemcue agents-md --write"),
                     ("MCP に対応", "エージェントごとの設定例を表示します。該当する部分を貼り付けてください。", "gemcue mcp --print-config"),
                     ("その他のエージェント", "コマンドを実行できれば使えます。最初に使い方の全文を読ませてください。", "gemcue guide")]),
         "install": ("インストール手順", "インストーラ版は gemcue が自動で開いて設定を案内するので、ターミナルは不要です。uv 版は同じ順番でコマンドを実行します。",
@@ -155,7 +164,7 @@ TEXT = {
                      ("アクセスを許可する", "インストーラ版は、システム設定の「デバイスの制御とデータへのアクセス」のページ（以前の macOS では「アクセシビリティ」）が直接開き、案内カードが表示されます。一覧の gemcue をオンにすると、カードは自動で閉じます。uv 版は次の 1 行を実行し、同じページでコマンドを実行するアプリを許可します。", "gemcue init"),
                      ("Gemini を開いて準備する", "インストーラ版は「Gemini を開く」を押してログインします。未インストールなら「Gemini をダウンロード」を押します。指示が出たら Gemini のウインドウをクリックすると、gemcue が専用のチャットを 3 つ作り、`~/Gemcue` へのアクセスを許可します。uv 版は先に Gemini を開いてログインすれば、`init` が同じことを行います。", ""),
                      ("おすすめの設定を使う", "インストーラ版は「おすすめの設定を使う」を押します。uv 版は次の 1 行を実行します。通常のチャット、最上位のモデル、思考レベル「中」です。無料アカウントでも設定してください。モデルは Gemini が自動で決めます。", DEFAULT),
-                     ("エージェントにスキルを入れる", "Claude Code、Codex、GitHub Copilot が、すべてのプロジェクトで gemcue を直接呼び出せるようになります。", "gemcue skill --install")],
+                     ("エージェントにスキルを入れる", "Claude Code、GitHub Copilot が、すべてのプロジェクトで gemcue を直接呼び出せるようになります。", "gemcue skill --install")],
                     ["インストーラ版を途中で閉じた場合は、メニューバーのアイコンをクリックしてカードの大きなボタンを押すと、終わっていない手順から続けられます。",
                      "uv 版で席を外すときは `gemcue init --when-idle` を使えます。5 分間操作がないと手順 3 を自動で済ませ、元のウインドウを前面に戻します。途中でキーボードやマウスを操作すると、実行中の手順が終わった時点で中断し、次に操作がなくなったときに再開します。",
                      "途中で失敗したときは、原因を表示します。`gemcue doctor` を実行すれば、いつでも確認し直せます。"]),
@@ -204,6 +213,7 @@ def terminal(t, lang):
 def page(lang, base, readme):
     t = TEXT[lang]
     up = "../" if base else ""
+    v_h, v_p, v_list, v_note, v_alt = t["video"]
     nav = "".join(f'<a href="{up + b if b else up or "./"}" hreflang="{l}" lang="{l}"{" aria-current=page" if l == lang else ""}>{n}</a>' for l, b, n, _ in LANGS)
     alt = "".join(f'<link rel="alternate" hreflang="{l}" href="{SITE}{b}">\n' for l, b, _, _ in LANGS)
     f_h, f_p, f_dir, f_list = t["files"]
@@ -250,6 +260,11 @@ def page(lang, base, readme):
 <p class="need muted">{md(t["need"], lang)}</p>
 <div class="monitor">{terminal(t, lang)}</div>
 </div>
+<section class="intro">
+<div><h2>{words(v_h, lang)}</h2><p class="lead muted">{md(v_p, lang)}</p>
+<dl class="jobs">{"".join(f'<div><dt>{words(a, lang)}</dt><dd class="muted">{md(b, lang)}</dd></div>' for a, b in v_list)}</dl><p class="note muted">{md(v_note, lang)}</p></div>
+<video src="{up}intro-{lang[:2]}.mp4" poster="{up}intro-{lang[:2]}.jpg" width="1080" height="1920" controls playsinline preload="none" aria-label="{html.escape(v_alt)}"></video>
+</section>
 <section>
 <h2>{words(f_h, lang)}</h2>
 <p class="lead muted">{md(f_p, lang)}</p>

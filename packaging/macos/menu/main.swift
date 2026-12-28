@@ -5,6 +5,7 @@ func saved(_ key: String) -> String? {
     let f = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/gemcue/config.json")
     return ((try? Data(contentsOf: f)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any])?[key] as? String
 }
+let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
 func savedLang() -> String? { saved("lang").flatMap { ["zh", "en", "ja"].contains($0) ? $0 : nil } }
 func pickLang() -> String {
     let v = (ProcessInfo.processInfo.environment["GEMCUE_LANG"] ?? savedLang() ?? Locale.preferredLanguages.first ?? "en").lowercased()
@@ -569,8 +570,40 @@ final class Menu: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         tongue.submenu = sub
         m.addItem(.separator())
+        m.addItem(withTitle: "gemcue \(appVersion)", action: nil, keyEquivalent: "")
+        m.addItem(withTitle: T("檢查更新…", "Check for Updates…", "アップデートを確認…"), action: #selector(checkUpdate), keyEquivalent: "").target = self
+        m.addItem(.separator())
         m.addItem(withTitle: T("結束 gemcue", "Quit gemcue", "gemcue を終了"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         return m
+    }
+    @objc private func checkUpdate() {
+        let page = URL(string: "https://github.com/shiyulab-tw/gemcue/releases/latest")!
+        var r = URLRequest(url: URL(string: "https://api.github.com/repos/shiyulab-tw/gemcue/releases/latest")!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        r.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        URLSession.shared.dataTask(with: r) { data, _, _ in
+            let tag = (data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any])?["tag_name"] as? String
+            DispatchQueue.main.async { if self.tell(tag.map { $0.hasPrefix("v") ? String($0.dropFirst()) : $0 }) { NSWorkspace.shared.open(page) } }
+        }.resume()
+    }
+    private func tell(_ latest: String?) -> Bool {
+        let a = updateAlert(latest)
+        NSApp.activate(ignoringOtherApps: true)
+        return a.runModal() == .alertFirstButtonReturn && a.buttons.count > 1
+    }
+    private func updateAlert(_ latest: String?) -> NSAlert {
+        let a = NSAlert(), newer = latest.map { $0.compare(appVersion, options: .numeric) == .orderedDescending }
+        if newer == false {
+            a.messageText = T("已經是最新版本", "gemcue is up to date", "最新バージョンです")
+            a.informativeText = T("目前是 \(appVersion)。", "You have version \(appVersion).", "現在のバージョンは \(appVersion) です。")
+            a.addButton(withTitle: T("好", "OK", "OK"))
+            return a
+        }
+        a.messageText = newer == true ? T("有新版本 \(latest!)", "Version \(latest!) is available", "新しいバージョン \(latest!) があります") : T("查不到最新版本", "Could not check for updates", "最新バージョンを確認できませんでした")
+        a.informativeText = newer == true ? T("目前是 \(appVersion)。\n下載安裝檔並打開就會更新。", "You have version \(appVersion). Download the installer and open it to update.", "現在のバージョンは \(appVersion) です。\nインストーラを開くと更新されます。")
+                                          : T("請確認網路連線，或到下載頁查看。", "Check your internet connection, or look on the download page.", "インターネット接続を確認するか、ダウンロードページをご覧ください。")
+        a.addButton(withTitle: T("前往下載頁", "Open Download Page", "ダウンロードページを開く"))
+        a.addButton(withTitle: T("稍後", "Later", "後で"))
+        return a
     }
     @objc private func flipLimit(_ i: NSMenuItem) {
         guard let id = i.representedObject as? String else { return }

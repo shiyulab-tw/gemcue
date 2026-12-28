@@ -3,6 +3,7 @@ import itertools
 import re
 import subprocess
 import os
+import errno
 import io
 import tempfile
 import time
@@ -536,6 +537,43 @@ class Pick(unittest.TestCase):
             self.assertIn("上午6:27", str(out))
             self.assertEqual((out.code, out.reason, pressed), (5, "usage_limit", []))
 
+    def test_used_up_is_seen_when_changing_effort(self):
+        full, used = self.NEW[1:], [self.NEW[1], f"深入分析、{self.RESET}", self.NEW[3]]
+        everything = [f"自動、{self.RESET}", f"全天候貼心協助、{self.RESET}", f"深入分析、{self.RESET}"]
+        def run(menus, model, now="Neon 高"):
+            files = {"models.json": {"Helium": True, "Neon": True}, "tops.json": {"strongest": "Neon"}, "efforts.json": {"high": "高", "medium": "中等"},
+                     "titles.json": {"全天候貼心協助": "Helium", "深入分析": "Neon"}}
+            on, pressed, spent, opened = [now], [], {}, []
+            opts = {x: mock.Mock(text=x) for x in ("低", "中等", "高")}
+            ui = mock.MagicMock()
+            ui.label.side_effect = lambda b: b.text
+            ui.attr.side_effect = lambda b, _: b.text.endswith(on[0].split()[0]) or b.text == on[0].split()[-1]
+            def press(b, *a, **k):
+                pressed.append(b.text)
+                on[0] = f"{on[0].split()[0]} {b.text}" if b.text in opts else core._key(b.text)
+            ui.press.side_effect = press
+            def menu(_):
+                opened.append(1)
+                m, think = menus[min(len(opened), len(menus)) - 1]
+                return [mock.Mock(text=x) for x in m], think and mock.Mock()
+            with mock.patch.object(core, "_load", lambda n, d: files.get(n, d)), mock.patch.object(core, "_save", files.__setitem__), mock.patch.object(core, "_current", lambda _: on[0]), \
+                    mock.patch.object(core, "_open_menu", menu), mock.patch.object(core, "_close_menu"), mock.patch.object(core.time, "sleep"), \
+                    mock.patch.object(core, "_effort_options", lambda *a: list(opts.values())), mock.patch.object(core, "_selector", lambda _: True):
+                try:
+                    return core._choose(ui, model, "medium", {}, spent=spent), spent, pressed
+                except DeskError as e:
+                    return e, spent, pressed
+        for menus in ([(used, True)], [(used, False)], [(full, True), (used, False)]):
+            out, _, _ = run(menus, "neon")
+            self.assertIsInstance(out, errors.UsageLimit, menus)
+            self.assertIn("上午6:27", str(out))
+            out, spent, pressed = run(menus + [(used, False), (used, True)][:2 if not menus[-1][1] else 1] + [(used, True)], "strongest")
+            self.assertEqual((out, spent), ([], {"Neon": self.RESET}), menus)
+            self.assertIn("全天候貼心協助、Helium", pressed)
+        out, _, pressed = run([(everything, False)], "strongest")
+        self.assertEqual((type(out), out.reason, pressed), (errors.UsageLimit, "usage_limit", []))
+        self.assertEqual(run([(full, True)], "strongest")[::2], ([], ["中等"]))
+
     def test_other_languages(self):
         with mock.patch.object(core, "_load", lambda n, d: {"Deep analysis": "Neon"} if n == "titles.json" else d), mock.patch.object(core, "_save"):
             menu = ["Auto, Adjusts replies to your needs", "Everyday help, Helium", "Deep analysis, Usage limit resets on Dec 27, 6:27 AM"]
@@ -738,6 +776,14 @@ class Jobs(unittest.TestCase):
         with mock.patch.object(core, "UI"), mock.patch.object(core, "_row", lambda *_: None), \
                 mock.patch.object(core.files, "ROOT", Path(self.t.name) / "stage"), self.assertRaises(Busy):
             core._init_once(1, lambda m: None, 10, False, None, set())
+
+    def test_slot_missed_once_is_not_rebuilt(self):
+        self.slots(**{"slot-1": None})
+        reads = iter([None, None, True])
+        with mock.patch.object(core, "UI"), mock.patch.object(core, "_row", lambda *_: next(reads)), mock.patch.object(core.time, "sleep"), \
+                mock.patch.object(core.files, "ROOT", Path(self.t.name) / "stage"), mock.patch.object(core, "_make_slots") as make:
+            core._init_once(1, lambda m: None, 10, False, None, set())
+        make.assert_not_called()
 
     def test_init_without_task_mode_says_what_to_do(self):
         with mock.patch.object(core, "UI"), mock.patch.object(core.files, "ROOT", Path(self.t.name) / "stage"), \
@@ -1104,6 +1150,8 @@ class Jobs(unittest.TestCase):
         self.assertEqual(core.known_card([f"要允許 Gemini 存取「{stage}」中的檔案嗎？ {allow}"], stage), ("folder", str(stage)))
         self.assertIsNone(core.known_card([f"要允許 Gemini 存取「/Users/x/Documents」中的檔案嗎？ {allow}"], stage))
         self.assertIsNone(core.known_card(["Send this message to Pat?", "Hi"]))
+        with mock.patch.object(core, "names", lambda *k: {"Gemini 必須從 Python 官方 Package Repository (PyPI) 下載套件。"} if "INLINE_CONFIRMATION_PYTHON_PACKAGE_DOWNLOAD_BODY" in k else set()):
+            self.assertEqual(core.known_card(["Gemini 必須從 Python 官方 Package Repository (PyPI) 下載套件。", "系統只會詢問一次。"])[0], "python_packages")
 
     def test_answer_card(self):
         ui = mock.MagicMock()
@@ -1302,6 +1350,28 @@ class Refusals(unittest.TestCase):
         for t in self.ANSWERS:
             self.assertFalse(core.refused(t), t)
 
+    def test_sandbox_is_named(self):
+        inside, outside = str(core.STATE / "lock"), "/Users/someone/project/a.md"
+        self.assertIsNone(core.sandboxed(PermissionError(errno.EACCES, "Permission denied", inside)))
+        self.assertIsNone(core.sandboxed(PermissionError(errno.EPERM, "Operation not permitted", outside)))
+        self.assertIsNone(core.sandboxed(OSError("磁碟滿")))
+        e = core.sandboxed(PermissionError(errno.EPERM, "Operation not permitted", inside))
+        self.assertEqual((e.code, e.reason), (3, "sandboxed"))
+        out = io.StringIO()
+        with mock.patch.object(core, "settle", side_effect=PermissionError(errno.EPERM, "Operation not permitted", inside)), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as x:
+            cli.main(["-p", "x", "--mode", "chat", "--for", "quick", "--json"])
+        self.assertEqual((x.exception.code, json.loads(out.getvalue())["reason"]), (3, "sandboxed"))
+
+    def test_empty_reply_is_not_success(self):
+        none = {"images": 0, "files": 0, "audio": 0, "fetched": {}}
+        for reply, att, extra, code in (("", none, {}, 8), ("  \n", none, {}, 8), ("好了", none, {}, 0), ("", none, {"created": ["a.md"]}, 0),
+                                        ("", {**none, "images": 1}, {}, 7), ("", None, {}, 0)):
+            res = {"status": "ok", "reply": reply, **extra}
+            self.assertEqual(core._media_code({"id": "a1", "reply": reply, "attachments": att, "media_before": none}, res), code, (reply, att, extra))
+            self.assertEqual(res.get("reason") == "empty_reply", code == 8)
+        self.assertIn("-c --job a1", res.get("error") or core.T("-c --job a1", "-c --job a1", "-c --job a1"))
+
     def test_questions_about_ai_are_not_judged(self):
         self.assertTrue(core.refused(self.SEEN[0], "台灣最高的山是哪一座"))
         for asked in ("解釋什麼是語言模型", "你是 AI 嗎", "What can a language model not do?"):
@@ -1322,6 +1392,53 @@ class Refusals(unittest.TestCase):
         self.assertIn("task", mcp._next("gemcue_send", 8, {"status": "refused", "job": "a", "sent": True}))
 
 
+class PicturesNotDrawn(unittest.TestCase):
+    CARD = "tab_stop_rich_image_card_0"
+
+    def count(self, tucked, drawn, show=False):
+        see = [drawn]
+
+        @contextlib.contextmanager
+        def out(ui, *a):
+            see[0] = True
+            yield
+        g = mock.Mock(ident=lambda e: e)
+        g.all = lambda pred, root=None: [e for e in ([self.CARD] if see[0] else []) if pred(e)]
+        with mock.patch.object(core, "UI", return_value=g), mock.patch.object(core, "_go"), mock.patch.object(core, "lock", lambda timeout=None: contextlib.nullcontext()), \
+                mock.patch.object(core, "_minimized", return_value=tucked), mock.patch.object(core, "_screen_locked", return_value=False), mock.patch.object(ax, "unminimized", out):
+            return core._media_after({"media_before": {"images": 0, "files": 0, "audio": 0}}, show)
+
+    def test_zero_does_not_count_while_tucked_away(self):
+        one = {"images": 1, "files": 0, "audio": 0}
+        self.assertIsNone(self.count(tucked=True, drawn=False))
+        self.assertEqual(self.count(tucked=True, drawn=False, show=True), one)
+        self.assertEqual(self.count(tucked=False, drawn=True), one)
+        with mock.patch.object(core, "media", return_value=dict(one, images=0)):
+            self.assertEqual(self.count(tucked=False, drawn=True), dict(one, images=0))
+
+    def test_reply_that_is_only_a_picture_is_code_7(self):
+        for reply, code in (("\ufffc", 7), ("- 蘋果\n- 香蕉", 0)):
+            res = {}
+            self.assertEqual(core._media_code({"id": "abc123", "reply": reply, "media_before": {"images": 0}}, res), code)
+        res = {}
+        core._media_code({"id": "abc123", "reply": "\ufffc", "media_before": {"images": 0}}, res)
+        self.assertIn("gemcue fetch abc123", res["error"])
+
+    def test_fetch_waits_for_the_user_only_while_tucked_away(self):
+        from gemcue import fetch
+        clk, said = [1000.0], []
+        for tucked, idle, waited in ((False, 0, False), (True, 30, False), (True, 0, True)):
+            said.clear()
+            with mock.patch.object(core, "UI"), mock.patch.object(core, "_minimized", return_value=tucked), mock.patch.object(core, "lock", lambda timeout=None: contextlib.nullcontext()), \
+                    mock.patch.object(ax, "idle_seconds", return_value=idle), mock.patch.object(fetch.time, "monotonic", lambda: clk[0]), \
+                    mock.patch.object(fetch.time, "sleep", lambda x: clk.__setitem__(0, clk[0] + x)):
+                if waited:
+                    self.assertRaises(Busy, fetch.away, 30, said.append)
+                else:
+                    fetch.away(30, said.append)
+            self.assertEqual(len(said), int(waited))
+
+
 class NoWindow(unittest.TestCase):
     def main(self, answer=0, on_screen=()):
         ui = object.__new__(UI)
@@ -1339,7 +1456,7 @@ class NoWindow(unittest.TestCase):
         self.assertIsInstance(e, NotReady)
         self.assertIn("沒有開著的視窗", str(e))
         e, _ = self.main(on_screen=(1000,))
-        self.assertIn("另一個桌面", str(e))
+        self.assertIn("關掉了，或在另一個桌面", str(e))
         e, asked = self.main(answer=-25204)
         self.assertIsInstance(e, errors.NotResponding)
         self.assertEqual((e.code, e.reason), (6, "gemini_not_responding"))
@@ -1438,6 +1555,36 @@ class SameTitle(unittest.TestCase):
         ui.press.reset_mock()
         core._go(ui, st)
         ui.press.assert_not_called()
+
+    def test_go_reads_the_sidebar_again(self):
+        st = {"id": "a", "chat": "new", "stage": "/x/slot-1"}
+        ui = self.ui(("old", "gemcue slot-1", True))
+        naps = []
+        def nap(s):
+            naps.append(s)
+            if len(naps) == 2:
+                self.rows.append(("new", "gemcue slot-1", False))
+        def press(b, *a, **kw):
+            self.rows = [(i, t, i == b[0]) for i, t, _ in self.rows]
+        ui.press.side_effect = press
+        with mock.patch.object(core.time, "sleep", nap):
+            core._go(ui, st)
+        self.assertEqual([r[0] for r in self.rows if r[2]], ["new"])
+
+    def test_go_gives_up_when_the_chat_never_shows(self):
+        ui = self.ui(("old", "gemcue slot-1", True))
+        naps = []
+        with mock.patch.object(core.time, "sleep", naps.append), self.assertRaises(DeskError) as e:
+            core._go(ui, {"id": "a", "chat": "new", "stage": "/x/slot-1"})
+        self.assertEqual(len(naps), 3)
+        self.assertNotIn("刪掉", str(e.exception))
+        ui.press.assert_not_called()
+
+    def test_first_read_does_not_wait(self):
+        ui = self.ui(("new", "gemcue slot-1", True))
+        with mock.patch.object(core.time, "sleep") as nap:
+            self.assertEqual(core._find_row(ui, "new")[0], "new")
+        nap.assert_not_called()
 
     def test_go_without_selected_state(self):
         ui = self.ui(("new", "gemcue slot-1", False))
@@ -1882,12 +2029,15 @@ class Prompt(unittest.TestCase):
                 core.open_composer(ui, False)
         ui.press.assert_not_called()
 
-    def test_restore_leaves_the_user_alone(self):
-        ui = mock.Mock(**{"active.return_value": True})
-        with mock.patch.object(core, "select_model") as pick:
-            self.assertEqual(core.restore(ui, {"model": "Neon"}, lambda _: None), "Neon")
-            self.assertIsNone(core.restore(ui, {}, lambda _: None))
-            pick.assert_not_called()
+    def test_model_is_left_where_the_job_put_it(self):
+        self.assertFalse(hasattr(core, "restore"))
+        self.assertNotIn("not_restored", Path(core.__file__).read_text(encoding="utf-8"))
+
+    def test_fastest_is_a_named_model(self):
+        menu = ["自動、根據需求調整回覆", "全天候貼心協助、Helium", "深入分析、Neon"]
+        for ok, want in (({"自動": True, "Helium": True, "Neon": True}, menu[1]), ({"自動": True}, menu[0])):
+            with mock.patch.object(core, "usable", return_value=ok):
+                self.assertEqual(core.tier(menu, "fastest"), want)
 
     def test_bad_done_file_still_closes_the_job(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(core, "STATE", Path(d) / "state"):
@@ -2239,6 +2389,11 @@ class FakeGemini:
     def all(self, pred, root=None):
         self.chk()
         return [1] * len(self.sent)
+
+    def role(self, e):
+        return None
+
+    ident = role
 
     def title(self):
         self.chk()
@@ -2594,13 +2749,20 @@ class WindowGemini(SweepGemini):
     def __init__(self, clk, stage, model="Neon"):
         super().__init__(clk, 0, stage)
         self.mini, self.shown, self.model = True, 0, model
+        self.app, self.hid = "APP", False
+
+    def unhide(self):
+        self.shown, self.hid = self.shown + self.hid, False
+
+    def hide(self):
+        self.hid = True
 
     def main(self):
         super().main()
         return "WIN"
 
     def attr(self, e, name):
-        return self.mini if name == "AXMinimized" else super().attr(e, name)
+        return {"AXMinimized": self.mini, "AXHidden": self.hid}[name] if name in ("AXMinimized", "AXHidden") else super().attr(e, name)
 
     def set(self, e, name, value):
         if name != "AXMinimized":
@@ -2616,13 +2778,14 @@ class WindowGemini(SweepGemini):
 class WindowStaysDown(unittest.TestCase):
     setUp = LockSweep.setUp
 
-    def send(self, model="Neon", busy_for=0, submit=None):
+    def send(self, model="Neon", busy_for=0, submit=None, hidden=False, front="com.example.app"):
         stage, src = files.ROOT / "slot-1", Path(self.t.name) / "src"
         stage.mkdir(exist_ok=True), src.mkdir(exist_ok=True)
         (src / "a.txt").write_text("a")
         core._save("slots.json", {"slot-1": {"stage": str(stage), "chat": "sidebar.conversation.c1", "jobs": 1, "job": "m8", "used": 0}})
         core.save_job({"id": "m8", "cwd": "/", "folder": str(src), "pending": bool(busy_for), "pid": os.getpid(), "started": self.clk[0], "sent": self.clk[0]})
         g, free_at = WindowGemini(self.clk, stage), self.clk[0] + busy_for
+        g.mini, g.hid = not hidden, hidden
 
         def choose(ui, want, effort, old, given=(), spent=None):
             if want == ui.model:
@@ -2635,12 +2798,12 @@ class WindowStaysDown(unittest.TestCase):
         def rows(ui):
             return [SweepGemini.E("AXButton", "sidebar.conversation.c1", "t")]
         with contextlib.ExitStack() as x:
-            for p in (mock.patch.object(core, "UI", return_value=g), mock.patch.object(core, "_choose", choose), mock.patch.object(core, "restore", return_value=None),
+            for p in (mock.patch.object(core, "UI", return_value=g), mock.patch.object(core, "_choose", choose),
                       mock.patch.object(core, "_current", lambda ui: ui.model), mock.patch.object(core, "_rows", rows),
                       mock.patch.object(core, "_busy", lambda slot: slot.get("job") == "m8" and self.clk[0] < free_at),
                       mock.patch.object(core, "_answer_card", return_value=None), mock.patch.object(core, "submit", submit or core.submit),
                       mock.patch("gemcue.ax.screen_locked", return_value=False), mock.patch("gemcue.ax.idle_seconds", return_value=999),
-                      mock.patch("gemcue.ax.front_bundle", return_value="com.example.app")):
+                      mock.patch("gemcue.ax.front_bundle", return_value=front), mock.patch("gemcue.ax.running", return_value=[g])):
                 x.enter_context(p)
             try:
                 rc = core.run("你好", folder=src, model=model, log=lambda m: None)[1]
@@ -2656,6 +2819,14 @@ class WindowStaysDown(unittest.TestCase):
     def test_queue_then_change_model_shows_once(self):
         g, rc = self.send(model="Carbon", busy_for=600)
         self.assertEqual((rc, len(g.sent), g.shown, g.mini), (0, 1, 1, True))
+
+    def test_hidden_is_shown_only_to_change_the_model(self):
+        for model, shown in (("Neon", 0), ("Carbon", 1)):
+            with self.subTest(model=model):
+                g, rc = self.send(model=model, hidden=True)
+                self.assertEqual((rc, len(g.sent), g.shown, g.hid, g.mini), (0, 1, shown, True, False))
+        g, rc = self.send(model="Carbon", hidden=True, front=ax.BUNDLE)
+        self.assertEqual((rc, g.hid), (0, False))
 
     def test_failing_after_restore_backs_off(self):
         def busy(*a, **k):
@@ -3188,6 +3359,52 @@ class StillPicture(unittest.TestCase):
         self.assertTrue(all(b - a >= 120 for a, b in zip(looks, looks[1:])), looks)
 
 
+class GeminiFailsPartway(unittest.TestCase):
+    WHY = "發生錯誤\n工作階段意外結束，請再試一次。"
+    OLD = [("AXHeading", core.USER_MSG, "上一件"), ("AXStaticText", None, "上一件的回覆"), ("AXButton", "copy-button", None)]
+    FAIL = [("AXStaticText", None, "Gemini 目前無法回覆"), ("AXStaticText", core.FAILED, "warning"), ("AXStaticText", core.FAILED, "發生錯誤"),
+            ("AXStaticText", core.FAILED, "工作階段意外結束，請再試一次。"), ("AXButton", core.FAILED, "再試一次")]
+    NEW = [("AXHeading", core.USER_MSG, "這一件")]
+
+    def ui(self, nodes, running=False):
+        g = mock.Mock(role=lambda e: e[0], ident=lambda e: e[1], attr=lambda e, k: e[2], still=contextlib.nullcontext)
+        g.all = lambda pred, root=None: [n for n in nodes if pred(n)]
+        g.by_id = lambda i, root=None: "STOP" if i == "stop_button" and running else None
+        return g
+
+    def wait(self, how, nodes, running=False, **st):
+        clk = [1000.0]
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(core.time, "sleep", lambda x: clk.__setitem__(0, clk[0] + x)), \
+                mock.patch.object(core.time, "monotonic", lambda: clk[0]), mock.patch.object(core, "UI", return_value=self.ui(nodes, running)), \
+                mock.patch.object(core, "_go"), mock.patch.object(core, "_answer_card", return_value=None), mock.patch.object(core, "lock", contextlib.nullcontext), \
+                mock.patch.object(core, "copy_reply", return_value="上一件的回覆"), mock.patch("gemcue.ax.screen_locked", return_value=False):
+            st.update(stage=d, sent=0)
+            return how(st, 3600, lambda m: None, None), st, clk[0] - 1000
+
+    def test_only_the_current_round_counts(self):
+        for nodes, want in ((self.OLD + self.NEW + self.FAIL, self.WHY), (self.OLD + self.FAIL + self.NEW, None), (self.OLD + self.NEW, None)):
+            self.assertEqual(core._failed(self.ui(nodes)), want)
+        ui = self.ui(self.OLD + self.NEW + [("AXStaticText", None, "這一件的回覆")])
+        self.assertEqual((core._screen(ui, new=True), core._screen(ui)), ("這一件的回覆", "上一件的回覆\n這一件的回覆"))
+
+    def test_failure_ends_both_modes_with_code_8(self):
+        for how, more in ((core._wait_task, {}), (core._wait_chat, {"copies": 1})):
+            got, st, took = self.wait(how, self.OLD + self.NEW + self.FAIL, **more)
+            self.assertEqual((got, st["failed"]), ((False, self.WHY), True))
+            self.assertLess(took, 30)
+            res = {}
+            self.assertEqual((core._media_code(st, res), res["status"], res["reason"]), (8, "failed", "gemini_failed"))
+
+    def test_stopping_to_ask_does_not_hand_over_old_replies(self):
+        got, st, _ = self.wait(core._wait_task, self.OLD + self.NEW + [("AXStaticText", None, "要改哪一份？")])
+        self.assertEqual((got, "failed" in st), ((False, "要改哪一份？"), False))
+
+    def test_no_activity_is_a_timeout_not_a_question(self):
+        with self.assertRaises(core.Timeout) as e:
+            self.wait(core._wait_task, self.OLD + self.NEW, running=True)
+        self.assertIn(str(core.STALL // 60), str(e.exception))
+
+
 class InterruptedRightAfterSend(unittest.TestCase):
     def test_job_is_recorded(self):
         for pressed in (True, False):
@@ -3196,7 +3413,7 @@ class InterruptedRightAfterSend(unittest.TestCase):
             stop = mock.patch.object(core, "_sent", side_effect=SystemExit(143)) if pressed else mock.patch.object(core, "media", side_effect=SystemExit(143))
             with tempfile.TemporaryDirectory() as d, mock.patch.object(core, "STATE", Path(d)), mock.patch.object(core, "_awake"), \
                     mock.patch.object(core, "UI", return_value=g), mock.patch.object(core, "open_composer", lambda *a, **k: None), \
-                    mock.patch.object(core, "restore", return_value=None), mock.patch("gemcue.ax.screen_locked", return_value=False), stop:
+                    mock.patch("gemcue.ax.screen_locked", return_value=False), stop:
                 with self.assertRaises(SystemExit):
                     core.run("你好")
                 self.assertEqual((len(g.sent), [j["pending"] for j in core.jobs()]), (1, [True]) if pressed else (0, []))
@@ -3297,7 +3514,7 @@ class Media(unittest.TestCase):
 
     def test_old_images_in_reused_chat_are_not_counted(self):
         new, _ = self.after({"id": "abc123", "media_before": {"images": 9, "files": 0, "audio": 0}}, {"images": 9, "files": 0, "audio": 0})
-        self.assertEqual(self.check({"id": "abc123"}, new)[1], 0)
+        self.assertEqual(self.check({"id": "abc123", "reply": "好了"}, new)[1], 0)
 
     def test_no_baseline_is_unknown_not_new(self):
         new, _ = self.after({"id": "abc123"}, {"images": 9, "files": 0, "audio": 0})

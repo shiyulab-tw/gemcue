@@ -9,7 +9,7 @@ from pathlib import Path
 from .errors import DeskError, Locked, NotReady, NotResponding, NotRunning, T
 
 BUNDLE = "com.google.GeminiMacOS"
-TESTED = ("1.153", "1.159")
+TESTED = ("1.159",)
 
 
 def app_path():
@@ -321,9 +321,9 @@ class UI:
                                       "Gemini は起動していますが、応答していません。ユーザーに Gemini のウインドウをクリックしてもらい、変わらなければ Gemini を終了して開き直してもらってください"))
             time.sleep(0.25)
         if self._on_other_space():
-            raise NotReady(T("Gemini 的視窗在另一個桌面，輔助使用功能看不到它。請使用者把 Gemini 移回目前這個桌面，"
-                           "可以放在其他視窗後面或縮到最小", "Gemini's window is on another desktop (Space), where Accessibility cannot see it. Ask the user to move Gemini back to the current desktop; it can stay behind other windows or minimized",
-                             "Gemini のウインドウが別のデスクトップにあり、アクセシビリティ機能から見えません。ユーザーに Gemini を現在のデスクトップへ戻してもらってください。他のウインドウの後ろでも、最小化したままでも構いません"))
+            raise NotReady(T("讀不到 Gemini 的視窗：可能關掉了，或在另一個桌面。請使用者點 Dock 的 Gemini 圖示打開視窗，留在目前這個桌面，"
+                           "可以放在其他視窗後面或縮到最小", "Cannot see Gemini's window: it may be closed, or on another desktop (Space). Ask the user to click Gemini in the Dock to open it and keep it on the current desktop; it can stay behind other windows or minimized",
+                             "Gemini のウインドウが見えません。閉じられているか、別のデスクトップにある可能性があります。ユーザーに Dock の Gemini をクリックしてウインドウを開き、現在のデスクトップに置いてもらってください。他のウインドウの後ろでも、最小化したままでも構いません"))
         raise NotReady(T("Gemini 沒有開著的視窗。請使用者打開 Gemini 的視窗，之後可以放到其他視窗後面", "Gemini has no open window. Ask the user to open a Gemini window; it can then sit behind other windows",
                          "Gemini のウインドウが開いていません。ユーザーに Gemini のウインドウを開いてもらってください。開いた後は他のウインドウの後ろにあっても構いません"))
 
@@ -428,27 +428,41 @@ QUICK_RETRY = 4
 RESTORE_IDLE = 20
 
 
+def hidden(ui):
+    return hasattr(ui, "app") and ui.attr(ui.app, "AXHidden") is True
+
+
 @contextmanager
 def unminimized(ui, log=lambda m: None, idle=None):
     from .errors import Busy
     w = ui.main() if hasattr(ui, "main") else None
-    if w is None or ui.attr(w, "AXMinimized") is not True:
+    mini, hid = w is not None and ui.attr(w, "AXMinimized") is True, w is not None and hidden(ui)
+    if not mini and not hid:
         yield
         return
     if (idle or idle_seconds)() < RESTORE_IDLE:
-        raise Busy(T(f"Gemini 視窗縮在 Dock，等使用者 {RESTORE_IDLE} 秒沒動鍵盤滑鼠再暫時還原", f"Gemini's window is minimized; waiting until the user is idle for {RESTORE_IDLE} seconds to restore it briefly",
-                     f"Gemini のウインドウは最小化されています。キーボードとマウスの操作が {RESTORE_IDLE} 秒止まったら、一時的に元に戻します"))
+        raise Busy(T(f"Gemini 視窗縮在 Dock 或隱藏著，等使用者 {RESTORE_IDLE} 秒沒動鍵盤滑鼠再暫時叫出來", f"Gemini's window is minimized or hidden; waiting until the user is idle for {RESTORE_IDLE} seconds to show it briefly",
+                     f"Gemini のウインドウは最小化または非表示になっています。キーボードとマウスの操作が {RESTORE_IDLE} 秒止まったら、一時的に表示します"))
     was = front_bundle()
-    ui.set(w, "AXMinimized", False)
-    ui.wait(lambda: not ui.attr(w, "AXMinimized"), 3, T("還原 Gemini 視窗", "restore Gemini's window", "Gemini のウインドウを元に戻す"))
+    if hid:
+        for app in running():
+            app.unhide()
+        ui.wait(lambda: not hidden(ui), 3, T("顯示 Gemini", "show Gemini", "Gemini を表示"))
+    if mini:
+        ui.set(w, "AXMinimized", False)
+        ui.wait(lambda: not ui.attr(w, "AXMinimized"), 3, T("還原 Gemini 視窗", "restore Gemini's window", "Gemini のウインドウを元に戻す"))
     if was != BUNDLE:
         ui.give_back(was)
-    log(T("Gemini 視窗縮在 Dock：暫時還原，做完縮回去", "Gemini's window was minimized: restored briefly, will minimize it again", "最小化されていた Gemini のウインドウを一時的に元に戻しました。終わったらまた最小化します"))
+    log(T("Gemini 視窗縮在 Dock 或隱藏著：暫時叫出來，做完放回原樣", "Gemini's window was minimized or hidden: shown briefly, will be put back afterwards", "最小化または非表示だった Gemini のウインドウを一時的に表示しました。終わったら元の状態に戻します"))
     try:
         yield
     finally:
         try:
-            ui.set(w, "AXMinimized", True)
+            if mini:
+                ui.set(w, "AXMinimized", True)
+            if hid and front_bundle() != BUNDLE:
+                for app in running():
+                    app.hide()
         except Exception:
             pass
 

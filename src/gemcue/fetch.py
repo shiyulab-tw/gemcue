@@ -2,6 +2,7 @@ import hashlib
 import shutil
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from . import core
@@ -456,6 +457,31 @@ def wait_idle(queue, log, idle):
         time.sleep(0.2)
 
 
+def away(queue, log):
+    from .ax import RESTORE_IDLE, idle_seconds
+    end, said = time.monotonic() + queue, False
+    while idle_seconds() < RESTORE_IDLE:
+        with core.lock(max(1.0, end - time.monotonic())):
+            if not core._minimized(core.UI()):
+                return
+        if time.monotonic() >= end:
+            raise Busy(T(f"Gemini 的視窗縮著或隱藏，等了 {int(queue)} 秒使用者一直在用電腦，沒有取圖。之後再跑一次 gemcue fetch", f"Gemini's window is minimized or hidden. Waited {int(queue)} seconds but the user kept using the computer; no images fetched. Run gemcue fetch again later",
+                         f"Gemini のウインドウが最小化または非表示です。{int(queue)} 秒待ちましたが、ユーザーがパソコンを使い続けていたため、画像を取得していません。後でもう一度 gemcue fetch を実行してください"))
+        if not said:
+            log(T(f"Gemini 的視窗縮著或隱藏，等使用者 {RESTORE_IDLE} 秒沒動再暫時叫出來存圖", f"Gemini's window is minimized or hidden; waiting until the user is idle for {RESTORE_IDLE} seconds to show it and save the images",
+                  f"Gemini のウインドウが最小化または非表示です。操作が {RESTORE_IDLE} 秒止まったら、一時的に表示して画像を保存します"))
+            said = True
+        time.sleep(1)
+
+
+@contextmanager
+def shown(log):
+    from .ax import unminimized
+    ui = core.UI()
+    with unminimized(ui, log):
+        yield ui
+
+
 def _same(a, b):
     return all(a.get(k) == b.get(k) for k in ("pending", "attachments", "media_before", "chat"))
 
@@ -480,7 +506,8 @@ def fetch(jid=None, dest=None, queue=600, log=lambda m: None, grab=Grab, idle=No
     if st["pending"]:
         raise UsageError(T(f"{jid} 還沒收回結果，先用 gemcue wait --job {jid}", f"{jid} has not been collected yet; use gemcue wait --job {jid} first", f"{jid} はまだ受け取っていません。先に gemcue wait --job {jid} を使ってください"))
     if st.get("attachments") is None and st.get("media_before") is not None:
-        now = core._media_after(st)
+        away(queue, log)
+        now = core._media_after(st, show=True)
         if now is not None:
             st["attachments"] = {**now, "fetched": {}}
             core.save_job(st)
@@ -496,20 +523,24 @@ def fetch(jid=None, dest=None, queue=600, log=lambda m: None, grab=Grab, idle=No
         deadline = time.monotonic() + queue
         stop_at = None if budget is None else time.monotonic() + budget
         wait_idle(queue, log, idle)
-        with core.lock(max(1.0, deadline - time.monotonic())):
+        away(max(1.0, deadline - time.monotonic()), log)
+        with core.lock(max(1.0, deadline - time.monotonic())), shown(log) as ui:
             if not _same(core.load_job(jid) or {}, st):
                 raise Busy(T(f"{jid} 在等的時候被接續或改動了，沒有取。等它收回後再跑一次", f"{jid} was continued or changed while waiting; nothing fetched. Run again after it is collected", f"待っている間に {jid} が続行または変更されたため、取得していません。受け取った後にもう一度実行してください"))
             total = expected_total(st)
             if total is None:
                 raise DeskError(T("同一個對話後面還有別件，張數不知道，分不出哪幾張是這一件的，沒有取", "A later job uses the same chat and its image count is unknown, so this job's images cannot be told apart; nothing fetched", "同じチャットに後続のジョブがあり、画像の数が分からず、どれがこのジョブの画像か判別できないため、取得していません"))
-            ui = core.UI()
             core._go(ui, st)
             if ui.active():
                 raise Busy(T("使用者正在用 Gemini，沒有動它", "The user is using Gemini; left it alone", "ユーザーが Gemini を使用中のため、操作していません"))
             time.sleep(1.0)
             g = grab(ui)
             g.clear()
-            p = plan(g.idents(), st["media_before"]["images"], new, total)
+            for _ in range(5):
+                p = plan(g.idents(), st["media_before"]["images"], new, total)
+                if p is not None:
+                    break
+                time.sleep(1)
             if p is None:
                 raise DeskError(T("對話裡的圖跟記錄的張數對不起來（可能被刪掉、還沒載入，或後面又多了），沒有取，不猜", "The images in the chat do not match the recorded counts (deleted, not loaded, or added later); nothing fetched rather than guessing",
                                   "チャットの画像が記録した数と一致しません（削除された、読み込み前、または後から増えた可能性があります）。推測で進めず、取得していません"))

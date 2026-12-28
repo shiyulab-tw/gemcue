@@ -59,6 +59,10 @@ class NotReady(DeskError):
     code = 3
 
 
+class Sandboxed(NotReady):
+    reason = "sandboxed"
+
+
 class NotRunning(NotReady):
     reason = "gemini_not_running"
 

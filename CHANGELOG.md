@@ -2,6 +2,34 @@
 
 All notable changes to gemcue are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.5]
+
+### Added
+
+- The menu bar icon's right-click menu shows the version and can check for updates. It contacts GitHub only when you choose Check for Updates.
+
+### Changed
+
+- The landing page has a 30-second demo video in each language.
+- Gemini CLI is no longer listed as an agent, because Google replaced it with Antigravity CLI. `agents-md --target gemini` still works.
+- After sending, Gemini stays on the model and thinking level the job used. Before, gemcue switched back to the previous choice, which also opened the menu a second time.
+- `fastest` picks the fastest named model instead of Auto, unless Auto is the only one available.
+- Supported Gemini desktop version is now 1.159. 1.153 is no longer tested.
+- Japanese wording: messages now use the software term for replies from Gemini instead of the one for replies from people.
+
+### Fixed
+
+- When several projects use reserved chats at the same time, jobs no longer fail with a message that the chat may have been deleted, and `gemcue init` no longer replaces a chat it failed to read once.
+- When a usage limit is reached while the wanted model is already selected, the job now reports the limit and its reset time instead of a thinking level error, and `strongest` or `fastest` moves on to the next available model.
+- When an agent's sandbox blocks gemcue's own folder, the job ends with exit code 3 and `reason` `sandboxed`, with what to do next. The README now recommends MCP for Codex.
+- gemcue now recognizes Gemini's prompt to download Python packages and clicks Allow, as the README describes. Before, the job stopped with exit code 4. With `--confirm ask` it still stops.
+- When Gemini is hidden with Command + H, a job that changes the model now waits until you pause for 20 seconds, shows the window for the change, then hides it again. Before, the job failed with "Cannot open the model menu".
+- When Gemini's window is closed, the message now says so instead of only mentioning another desktop.
+- When Gemini's window is minimized or hidden, a job that makes an image no longer ends as if there were no image. It ends with exit code 7, and `gemcue fetch` shows the window briefly to save the image.
+- When Gemini fails partway through a reply, the job now ends with exit code 8 and `reason` `gemini_failed`, with the message Gemini shows. Before, it ended with exit code 4 as if Gemini had asked a question, and `reply` held the replies to earlier jobs.
+- When Gemini shows no activity for 10 minutes, the job now ends with exit code 124 and can be picked up with `gemcue wait`.
+- When Gemini returns nothing at all, the job now ends with exit code 8 and `reason` `empty_reply` instead of success.
+
 ## [0.1.4]
 
 ### Changed

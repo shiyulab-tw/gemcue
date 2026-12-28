@@ -22,12 +22,12 @@ gemcue -p "照需求.md 取 10 個 App 名稱，存成 names.md" --folder ./命�
 
 以下兩種情況會短暫借用鍵盤，這時打的字可能會漏掉，方向鍵、空白鍵和 Return 還可能按到 Gemini 的選單：
 
-- 這一件要換模型或思考程度時，送出後換回時也一樣。跟 Gemini 目前選的相同時通常不會借。Gemini 的視窗縮到最小時，會先還原，換好再縮回去。執行 `gemcue models` 查看模型時也會借用。
+- 這一件要換模型或思考程度時。送完會停在這次用的模型，不會換回。跟 Gemini 目前選的相同時通常不會借。Gemini 的視窗縮到最小或隱藏時，會等你停下 20 秒，暫時叫出來換好，再放回原樣。執行 `gemcue models` 查看模型時也會借用。
 - 用 `gemcue fetch` 存圖，每張一次，約 0.4 秒。它會等你停下打字 1 秒才動手。
 
 多個 agent 可以同時送件。各件工作在送出、查看進度與取回結果時輪流操作 Gemini，每次幾秒，其他時間同時進行。
 
-Gemini 的視窗被其他視窗蓋住、縮到最小或隱藏時都能使用。Gemini 的視窗要留在你目前用的桌面：放到另一個桌面時，macOS 的輔助使用功能看不到它，工具會停下並提示你移回來。
+Gemini 的視窗被其他視窗蓋住、縮到最小或隱藏時都能使用。Gemini 的視窗要開著，並留在你目前用的桌面：關掉視窗或放到另一個桌面時，macOS 的輔助使用功能看不到它，工具會停下並提示你。
 
 ## 安裝
 
@@ -54,7 +54,7 @@ Gemini 的視窗被其他視窗蓋住、縮到最小或隱藏時都能使用。G
 使用 uv 時需要 git，全新的 Mac 請先執行 `xcode-select --install` 安裝 Command Line Tools。接著執行：
 
 ```bash
-uv tool install git+https://github.com/shiyulab-tw/gemcue@v0.1.4
+uv tool install git+https://github.com/shiyulab-tw/gemcue@v0.1.5
 ```
 
 安裝後執行：
@@ -91,10 +91,10 @@ open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibil
 
 | 你的 agent | 做法 |
 |---|---|
-| 支援 skill，例如 Claude Code、Codex、GitHub Copilot | `gemcue skill --install`，所有專案都能用 |
-| 會讀 `AGENTS.md`，例如 Codex、GitHub Copilot、Cursor、opencode | 在專案裡執行 `gemcue agents-md --write` |
-| Gemini CLI | 在專案裡執行 `gemcue agents-md --write --target gemini` |
-| 支援 MCP | 執行 `gemcue mcp --print-config`，把對應的那段設定貼進 agent |
+| 支援 skill，例如 Claude Code、GitHub Copilot | `gemcue skill --install`，所有專案都能用 |
+| 會讀 `AGENTS.md`，例如 GitHub Copilot、Cursor、opencode | 在專案裡執行 `gemcue agents-md --write` |
+| Codex | 接 MCP：執行 `gemcue mcp --print-config`，把 Codex 那段貼進 `~/.codex/config.toml`。Codex 預設在沙盒裡執行指令，直接執行 `gemcue` 會被擋下 |
+| 其他支援 MCP 的 agent | 執行 `gemcue mcp --print-config`，把對應的那段設定貼進 agent |
 | 其他能執行指令的 agent | 請它先執行 `gemcue guide` |
 
 Claude Code 接 MCP 只要一行：
@@ -121,7 +121,7 @@ claude mcp add gemcue -- gemcue mcp
 
 設定好之後，點選圖示可以查看進行中與排隊的件數、最多 3 件的專案名稱。Gemini 沒有開啟或權限被關掉時，也會在這裡提醒。小卡不顯示送出的內容。
 
-「暫停送件」會停止送出所有 agent 的新工作，已經送出的工作仍會完成，結果也會取回。暫停會持續到選擇「恢復送件」為止，重新開機後也一樣。在圖示上按右鍵，可以設定登入時自動開啟、語言，以及最強的模型額度用完時要改用下一個還是先問你，也可以結束 gemcue；結束後圖示消失，不影響送件。
+「暫停送件」會停止送出所有 agent 的新工作，已經送出的工作仍會完成，結果也會取回。暫停會持續到選擇「恢復送件」為止，重新開機後也一樣。在圖示上按右鍵，可以設定登入時自動開啟、語言，以及最強的模型額度用完時要改用下一個還是先問你，查看版本與檢查更新，也可以結束 gemcue。只有按「檢查更新」時才會連到 GitHub 查詢；結束後圖示消失，不影響送件。
 
 用 uv 安裝時沒有圖示，可以改用指令：`gemcue pause` 暫停、`gemcue resume` 恢復、`gemcue status` 查看狀態。
 
@@ -138,7 +138,7 @@ gemcue fetch 件號
 
 ## 權限
 
-指示 agent 送件即代表同意，過程中不會再次詢問。Gemini 要執行指令、下載 Python 套件或存取 `~/Gemcue` 時，工具會按「允許」，並把按過的項目記錄在結果中。其他確認視窗，例如傳送訊息或購買，工具不會按，會交由 agent 處理。要改為每次都停下來確認，執行 `gemcue config --confirm ask`。
+指示 agent 送件即代表同意，過程中不會再次詢問。Gemini 執行一般指令時不會先問。跳出確認視窗，要求執行某些指令、下載 Python 套件或存取 `~/Gemcue` 時，工具會按「允許」，並把按過的項目記錄在結果中。其他確認視窗，例如傳送訊息或購買，工具不會按，會交由 agent 處理。要改為每次跳出都停下來，交給 agent 問你，執行 `gemcue config --confirm ask`。
 
 ## 你的檔案
 
@@ -154,7 +154,7 @@ gemcue fetch 件號
 - 可以選用的模型由你的 Gemini 方案決定。免費帳號無法選擇，由 Gemini 自動決定，但仍需要設一次預設值：安裝檔版按「使用建議設定」，uv 版執行 `gemcue config default`。點選鎖定的模型會開啟升級網頁，所以工具只選擇已確認可用的模型。剛安裝時，只有目前選用的模型視為已確認，`--for` 還不會切換模型；在 Gemini 中選好那個模型後執行一次 `gemcue models`，或執行 `gemcue models --unlock "名稱"`，名稱要與 `gemcue models` 列出的完全相同，之後就會依工作類型切換。
 - 專用的對話會重複使用，前面的內容有可能影響後面的結果。想全部換新，執行 `gemcue init --renew`。舊對話會留在 Gemini 的側欄，可以自己刪掉。
 - 取回回覆時會借用剪貼簿，用完就還原。剪貼簿記錄工具可能會留下 Gemini 的回覆。
-- 工具透過 macOS 的輔助使用功能操作 Gemini 的畫面，Gemini 改版後可能要跟著更新。支援 Gemini 桌面版 1.153 與 1.159，`gemcue doctor` 會提醒你目前的版本是否在支援範圍。
+- 工具透過 macOS 的輔助使用功能操作 Gemini 的畫面，Gemini 改版後可能要跟著更新。支援 Gemini 桌面版 1.159，`gemcue doctor` 會提醒你目前的版本是否在支援範圍。
 
 完整規則、結束碼與 JSON 欄位在 [guide.md](https://github.com/shiyulab-tw/gemcue/blob/main/src/gemcue/guide.md)。
 
@@ -192,4 +192,4 @@ python site/build.py --check
 
 [GPL-3.0](https://github.com/shiyulab-tw/gemcue/blob/main/LICENSE)。你可以使用、修改、再發布，也可以收費。改過再發布時，要用同樣的授權公開原始碼。gemcue 的名稱與圖示不在授權範圍，修改後的版本請換上自己的名稱與圖示，可以註明「改自 gemcue」，詳見 [NOTICE](https://github.com/shiyulab-tw/gemcue/blob/main/NOTICE)。安裝檔內含的 Python 與其他開放原始碼元件，授權列在 [THIRD-PARTY-LICENSES.txt](https://github.com/shiyulab-tw/gemcue/blob/main/packaging/macos/THIRD-PARTY-LICENSES.txt)。
 
-這是獨立開發的工具，與 Google 沒有關係，也沒有獲得 Google 認可或支援。Gemini 是 Google LLC 的商標。Gemini 改版或調整規則後，這個工具可能會失效；使用前請確認你的 Gemini 帳號適用的條款。工具會替你按下執行指令與存取 `~/Gemcue` 的「允許」，Gemini 執行的內容和結果由你負責。
+這是獨立開發的工具，與 Google 沒有關係，也沒有獲得 Google 認可或支援。Gemini 是 Google LLC 的商標。Gemini 改版或調整規則後，這個工具可能會失效；使用前請確認你的 Gemini 帳號適用的條款。工具會替你按下執行指令、下載 Python 套件與存取 `~/Gemcue` 的「允許」，Gemini 執行的內容和結果由你負責。

@@ -22,12 +22,12 @@ Gemini stays behind your other windows while a job runs. Keep working in other a
 
 Two things borrow the keyboard for a moment. Keystrokes during that moment may be lost, and the arrow keys, Space and Return may trigger Gemini's menu:
 
-- Switching the model or thinking level for a job, and switching back after sending. Usually nothing is borrowed when the current choice already matches. A minimized Gemini window is restored for the switch, then minimized again. Running `gemcue models` to list the models borrows it too.
+- Switching the model or thinking level for a job. Gemini stays on that model afterwards. Usually nothing is borrowed when the current choice already matches. If Gemini's window is minimized or hidden, gemcue waits until you pause for 20 seconds, shows the window for the switch, then puts it back. Running `gemcue models` to list the models borrows it too.
 - Saving images with `gemcue fetch`, once per image, for about 0.4 seconds. It waits until you have stopped typing for a second.
 
 Several agents can send jobs at the same time. Jobs take turns for a few seconds to send, check progress and collect; the rest runs in parallel.
 
-It works with the Gemini window behind other windows, minimized or hidden. Keep the Gemini window on the desktop you are using: on another desktop space, macOS accessibility cannot see it, so the tool stops and asks you to move it back.
+It works with the Gemini window behind other windows, minimized or hidden. Keep the Gemini window open and on the desktop you are using: if it is closed or on another desktop space, macOS accessibility cannot see it, so the tool stops and tells you.
 
 ## Install
 
@@ -54,7 +54,7 @@ It is fine to stop halfway. Click the menu bar icon and press the main button on
 The uv method needs git; on a new Mac, run `xcode-select --install` first to get the Command Line Tools. Then run:
 
 ```bash
-uv tool install git+https://github.com/shiyulab-tw/gemcue@v0.1.4
+uv tool install git+https://github.com/shiyulab-tw/gemcue@v0.1.5
 ```
 
 After installing, run:
@@ -91,9 +91,9 @@ Pick one:
 
 | Your agent | What to do |
 |---|---|
-| Supports skills, such as Claude Code, Codex or GitHub Copilot | `gemcue skill --install`; covers every project |
-| Reads `AGENTS.md`, such as Codex, GitHub Copilot, Cursor or opencode | Run `gemcue agents-md --write` in the project |
-| Gemini CLI | Run `gemcue agents-md --write --target gemini` in the project |
+| Supports skills, such as Claude Code or GitHub Copilot | `gemcue skill --install`; covers every project |
+| Reads `AGENTS.md`, such as GitHub Copilot, Cursor or opencode | Run `gemcue agents-md --write` in the project |
+| Codex | Use MCP: run `gemcue mcp --print-config` and paste the Codex section into `~/.codex/config.toml`. Codex runs commands in a sandbox by default, which blocks running `gemcue` directly |
 | Supports MCP | Run `gemcue mcp --print-config` and paste the matching snippet into the agent's settings |
 | Anything else that can run a command | Have it run `gemcue guide` first |
 
@@ -121,7 +121,7 @@ While setup is unfinished, click the icon and press the main button on the card 
 
 Once set up, click the icon to see how many jobs are running and queued, up to 3 of them by project name. It also tells you when Gemini is closed or permission is off. What was sent is never shown.
 
-**Pause** blocks new jobs from every agent. Jobs already sent still finish and are collected. The pause lasts until you choose **Resume**, even after a restart. Right-click the icon to open it at login, choose the language, decide whether to use the next model or ask you first when the strongest one reaches its usage limit, or quit gemcue. Quitting removes only the icon; sending jobs is not affected.
+**Pause** blocks new jobs from every agent. Jobs already sent still finish and are collected. The pause lasts until you choose **Resume**, even after a restart. Right-click the icon to open it at login, choose the language, decide whether to use the next model or ask you first when the strongest one reaches its usage limit, see the version and check for updates, or quit gemcue. It contacts GitHub only when you choose **Check for Updates**. Quitting removes only the icon; sending jobs is not affected.
 
 There is no icon when you install with uv. Use the commands instead: `gemcue pause`, `gemcue resume` and `gemcue status`.
 
@@ -138,7 +138,7 @@ They are saved to `gemcue-JOB_ID` inside that folder. When one reply contains se
 
 ## Permission
 
-Telling your agent to send a job counts as your approval, so you are not prompted again during the job. When Gemini wants to run a command, download Python packages or access `~/Gemcue`, the tool clicks Allow and records it in the result. It does not answer other prompts, such as sending a message or buying something; those go back to the agent. To stop at every prompt instead, run `gemcue config --confirm ask`.
+Telling your agent to send a job counts as your approval, so you are not prompted again during the job. Gemini runs ordinary commands without asking. When it does prompt, to run certain commands, download Python packages or access `~/Gemcue`, the tool clicks Allow and records it in the result. It does not answer other prompts, such as sending a message or buying something; those go back to the agent. To have the agent ask you at every prompt instead, run `gemcue config --confirm ask`.
 
 ## Your files
 
@@ -154,7 +154,7 @@ Telling your agent to send a job counts as your approval, so you are not prompte
 - Your Gemini plan decides which models you can pick. Free accounts cannot pick and Gemini decides, but you still need to set your defaults once: click **Use suggested settings** in the installer version, or run `gemcue config default` with uv. Locked models open an upgrade page when clicked, so the tool only clicks models it knows work. Right after installation, only the currently selected model is known to work, so `--for` does not switch models yet; select the model in Gemini and run `gemcue models` once, or run `gemcue models --unlock "<name>"` with the exact name `gemcue models` shows, and gemcue will switch models by job type from then on.
 - The reserved chats are reused, so earlier work can influence later results. Run `gemcue init --renew` to replace them all. The old chats stay in Gemini's sidebar; delete them if you like.
 - Reply collection borrows the clipboard briefly, then restores it. Clipboard managers may keep Gemini's reply.
-- The tool drives Gemini's window through macOS Accessibility, so a Gemini update may require an update here. Supports Gemini desktop 1.153 and 1.159. `gemcue doctor` tells you whether your version is supported.
+- The tool drives Gemini's window through macOS Accessibility, so a Gemini update may require an update here. Supports Gemini desktop 1.159. `gemcue doctor` tells you whether your version is supported.
 
 Full rules, exit codes and JSON fields: [guide.en.md](https://github.com/shiyulab-tw/gemcue/blob/main/src/gemcue/guide.en.md).
 
@@ -192,4 +192,4 @@ The last line checks that the landing page matches its source.
 
 [GPL-3.0](https://github.com/shiyulab-tw/gemcue/blob/main/LICENSE). You may use, change and redistribute gemcue, and charge for it. If you redistribute a changed version, publish its source under the same license. The gemcue name and icon are not covered: give a changed version its own name and icon. You may say it is based on gemcue. See [NOTICE](https://github.com/shiyulab-tw/gemcue/blob/main/NOTICE). Licenses for Python and the other open source components inside the installer are listed in [THIRD-PARTY-LICENSES.txt](https://github.com/shiyulab-tw/gemcue/blob/main/packaging/macos/THIRD-PARTY-LICENSES.txt).
 
-This is an independent tool, not affiliated with, endorsed by or supported by Google. Gemini is a trademark of Google LLC. It may stop working if Gemini or its rules change. Before using it, check the terms that apply to your Gemini account. gemcue clicks Allow for you when Gemini wants to run a command or access `~/Gemcue`; you are responsible for what Gemini runs and for the results.
+This is an independent tool, not affiliated with, endorsed by or supported by Google. Gemini is a trademark of Google LLC. It may stop working if Gemini or its rules change. Before using it, check the terms that apply to your Gemini account. gemcue clicks Allow for you when Gemini asks to run a command, download Python packages or access `~/Gemcue`; you are responsible for what Gemini runs and for the results.

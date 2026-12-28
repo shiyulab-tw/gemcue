@@ -122,3 +122,12 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8p
   .files dd { margin-bottom: 12px }
 }
 @media (max-width: 620px) { .play .t { display: inline; animation: none } }
+.intro { display: grid; grid-template-columns: 1fr 320px; gap: 40px 72px; align-items: center }
+.intro video { display: block; width: 100%; height: auto; border-radius: 22px; background: var(--paper); box-shadow: 0 0 0 1px rgba(60, 48, 28, .14), 0 18px 44px rgba(60, 48, 28, .16) }
+.intro .jobs { margin-top: 34px; border-top: 1px solid var(--rule, #D3C8B2) }
+.intro .jobs div { display: grid; grid-template-columns: 9.5em 1fr; gap: 4px 24px; padding: 17px 0; border-bottom: 1px solid var(--rule, #D3C8B2) }
+.intro .jobs dt { font-weight: 700 }
+.intro .jobs dd { margin: 0 }
+.intro .note { margin-top: 20px; font-size: 15px }
+@media (max-width: 980px) { .intro { grid-template-columns: 1fr } .intro video { max-width: 320px; margin: 0 auto } }
+@media (max-width: 620px) { .intro .jobs div { grid-template-columns: 1fr } }

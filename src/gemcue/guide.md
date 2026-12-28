@@ -77,14 +77,14 @@ folder = "."       # 任務模式沒給 --folder 時附上的資料夾，相對�
 - 剛裝好時只有目前選的那個算確定能用，所以 `--for` 先不會換模型，等確定能用的變多才會換。
 - 一個確定能用的都沒有時，`fastest`、`strongest` 會維持 Gemini 目前選的，不報錯。
 - 選了不能用的模型會回結束碼 5，不會自動換別的。使用者沒有指定模型時，拿掉 `--model` 重送就好。
-- 送出後會馬上換回使用者原本選的模型與思考程度。
+- 送出後會停在這次用的模型與思考程度，不會換回使用者原本選的。
 
 ## 結果怎麼讀
 
 加 `--json`（等同 `--output-format json`）。每個子指令都支援 `--json`，出錯時也回 JSON（`status` 是 `error`，有 `code`；已經送出的件還有 `job`）。主要欄位：
 
 - `schema`：結果格式的版本，目前是 1。欄位意義改了才會加一
-- `status`：`ok`、`needs_input`、`incomplete`（結束碼 7）、`timeout`、`error`；`--dry-run` 是 `dry_run`
+- `status`：`ok`、`needs_input`、`incomplete`（結束碼 7）、`refused`／`empty`／`failed`（結束碼 8）、`timeout`、`error`；`--dry-run` 是 `dry_run`
 - `job`：件號。接續、等待、放棄都用它指定
 - `reply`：回覆或結論
 - `created`、`modified`：已經放回資料夾的檔案
@@ -96,7 +96,6 @@ folder = "."       # 任務模式沒給 --folder 時附上的資料夾，相對�
 - `held_back`：看起來像金鑰、沒有送出的檔案
 - `gemini_decided`：這個帳號不能選、由 Gemini 自動決定的項目（`model`、`effort`）。有這一欄時，不要說這件用了指定的模型或思考程度
 - `model_unavailable`：想用但現在不能用的模型，與 Gemini 寫的原因（多半是額度幾點重設）。這一件改用了 `model` 寫的那個，要告訴使用者
-- `not_restored`：沒能換回的原本設定（模型或思考程度）。有這一欄就告訴使用者
 - `backup`：寫回前原檔存在這裡
 - `model`、`folder`、`stage`、`seconds`
 
@@ -107,12 +106,12 @@ folder = "."       # 任務模式沒給 --folder 時附上的資料夾，相對�
 | 0 | 完成 | 讀 `reply` 與新檔 |
 | 1 | 操作畫面失敗 | 結果有 `"sent": true` 就是已經送出了，用 `wait --job` 接回，不要重送；有 `job` 沒有 `sent` 的照錯誤訊息處理（追問在送出前失敗的，修正後可以再追問一次）；`job` 和 `sent` 都沒有才可以重新送件一次。都不行就把錯誤原文告訴使用者 |
 | 2 | 參數不對 | 改指令 |
-| 3 | Gemini 沒安裝、沒開著、缺少權限，或還沒執行 `init` | 還沒 `init` 或固定對話找不到：在背景執行 `gemcue init --when-idle`。`reason` 是 `history_off`：請使用者自己在 Gemini 側欄打開 Gemini 記錄，不要替他開。`reason` 是 `no_spare_chat`：固定對話都分出去了，照 `error` 做。其他照訊息請使用者處理 |
+| 3 | Gemini 沒安裝、沒開著、缺少權限，或還沒執行 `init` | 還沒 `init` 或固定對話找不到：在背景執行 `gemcue init --when-idle`。`reason` 是 `history_off`：請使用者自己在 Gemini 側欄打開 Gemini 記錄，不要替他開。`reason` 是 `sandboxed`：你的沙盒擋住了 gemcue，先問使用者能不能在沙盒外執行同一個指令。`reason` 是 `no_spare_chat`：固定對話都分出去了，照 `error` 做。其他照訊息請使用者處理 |
 | 4 | Gemini 停下來等回答 | 先問使用者。有 `asking`：把框裡的文字告訴使用者，照他的決定執行 `gemcue wait --job 件號 --answer allow`（或 `deny`）。沒有的話讀 `reply` 最後幾行，問過使用者後用 `-c --job 件號 -p "回答"` 接續 |
 | 5 | 這個帳號沒有那個模型、思考程度或模式 | 拿掉 `--model`、`--effort` 重送；使用者指定的才回頭告訴他 |
 | 6 | 排隊超過 `--queue` 秒還輪不到：使用者一直在用 Gemini，或固定對話都在忙；`reason` 是 `locked` 表示螢幕鎖定超過 `--lock-wait` 秒 | 這一件沒有送出。照訊息處理，晚點再送 |
 | 7 | 做完了，但回覆裡有生圖、檔案或音訊留在 Gemini 的對話裡，沒有進資料夾；`attachments` 寫各有幾個 | 文字回覆照常讀。不要重送。生圖用 `gemcue fetch 件號 --json` 存成檔案，`saved` 是存好的路徑；它等使用者打字停 1 秒才動手，每張圖鍵盤會被 Gemini 借走約 0.4 秒；使用者正在看 Gemini 就不動。存好的不重存；因為使用者在用電腦而沒取完，結果會有 `left`（還剩幾張）與 `stopped`（原因），直接再跑一次就好。`error` 說拿不到的（同一則回覆合成一張卡片的第 2 張以後、檔案、音訊），請使用者在 Gemini 這件的對話裡存 |
-| 8 | Gemini 拒答：`reply` 只是「我只是個語言模型，幫不上忙」這類固定說詞（只認得中文、英文、日文） | 沒有答案，不要當成結果。換一個 `--model` 或改用 `--mode task` 再問，多半會恢復；會多用一次額度，使用者沒交代就先問他 |
+| 8 | Gemini 沒有回答。`reason` 是 `empty_reply` 時，回覆整個空白，照 `error` 裡的 `-c` 指令再問；是 `gemini_failed` 時，Gemini 這一輪出錯中斷，原因在 `reply`，照原本的內容重新送一次；其他是拒答：`reply` 只是「我只是個語言模型，幫不上忙」這類固定說詞（只認得中文、英文、日文） | 沒有答案，不要當成結果。換一個 `--model` 或改用 `--mode task` 再問，多半會恢復；會多用一次額度，使用者沒交代就先問他 |
 | 124 | 等太久 | 用 `gemcue wait --job 件號` 繼續等，不要重送 |
 | 128 以上 | 被中斷 | 用 `gemcue wait --job 件號` 接回，不要重送 |
 
@@ -120,7 +119,7 @@ folder = "."       # 任務模式沒給 --folder 時附上的資料夾，相對�
 
 ## 授權
 
-使用者叫你送件，就是同意了。直接送，不用再問一次。Gemini 中途跳出的確認框由工具按：執行指令、下載 Python 套件、存取工具自己的資料夾。按過的都記在 `approved`。其他的確認框（傳訊息、購買、登入）工具不會按，會回結束碼 4，由你問過使用者再回答。使用者想每次都自己決定，就執行 `gemcue config --confirm ask`。
+使用者叫你送件，就是同意了。直接送，不用再問一次。Gemini 中途跳出的確認框由工具按：執行指令、下載 Python 套件、存取工具自己的資料夾。按過的都記在 `approved`。其他的確認框（傳訊息、購買、登入）工具不會按，會回結束碼 4，由你問過使用者再回答。Gemini 執行一般指令不會跳框。使用者想在每次跳框時自己決定，就執行 `gemcue config --confirm ask`。
 
 ## 必須遵守
 

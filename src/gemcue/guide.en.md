@@ -77,14 +77,14 @@ Details:
 - Right after install only the currently selected model counts as known, so `--for` will not switch models until more are known.
 - When no model is known to work, `fastest` and `strongest` keep Gemini's current choice without an error.
 - Choosing an unavailable model returns exit code 5 and never falls back to another one. If the user did not name a model, drop `--model` and send again.
-- After sending, the user's original model and thinking level are restored right away.
+- After sending, Gemini stays on the model and thinking level used for the job; the previous choice is not restored.
 
 ## Reading the result
 
 Add `--json` (same as `--output-format json`). Every subcommand supports `--json`, and errors come back as JSON too (`status` is `error`, with a `code`; jobs that were already sent also have `job`). Main fields:
 
 - `schema`: version of this result format, currently 1. It goes up only when a field changes meaning
-- `status`: `ok`, `needs_input`, `incomplete` (exit code 7), `timeout`, `error`; `dry_run` for `--dry-run`
+- `status`: `ok`, `needs_input`, `incomplete` (exit code 7), `refused`, `empty` or `failed` (exit code 8), `timeout`, `error`; `dry_run` for `--dry-run`
 - `job`: the job ID, used to continue, wait or give up
 - `reply`: the reply or conclusion
 - `created`, `modified`: files already copied back to the folder
@@ -96,7 +96,6 @@ Add `--json` (same as `--output-format json`). Every subcommand supports `--json
 - `held_back`: files that look like secrets and were not sent
 - `gemini_decided`: what this account cannot choose and Gemini decided instead (`model`, `effort`). When present, do not claim the job used a specific model or thinking level
 - `model_unavailable`: models that were wanted but are not available right now, with the reason Gemini gives (usually when the usage limit resets). The job used the one in `model` instead; tell the user
-- `not_restored`: original settings (model or thinking level) that could not be restored. Tell the user if present
 - `backup`: where the originals were saved before writing back
 - `model`, `folder`, `stage`, `seconds`
 
@@ -107,12 +106,12 @@ To get a collected reply again without touching Gemini, run `gemcue read ID --js
 | 0 | Done | Read `reply` and the new files |
 | 1 | Screen operation failed | If the result has `"sent": true`, it was already sent: pick it up with `wait --job` and do not send again. With a `job` but no `sent`, follow the error message (a follow-up that failed before sending can be fixed and sent again). Only with neither `job` nor `sent`, send it again once. If that fails, tell the user the exact error |
 | 2 | Bad arguments | Fix the command |
-| 3 | Gemini is not installed, not running, missing a permission, or `init` has not been run | If `init` is missing or the reserved chats are gone, run `gemcue init --when-idle` in the background. If `reason` is `history_off`, ask the user to turn on Gemini History from the Gemini sidebar; do not turn it on for them. If `reason` is `no_spare_chat`, all reserved chats are assigned: follow `error`. Otherwise ask the user to follow the message |
+| 3 | Gemini is not installed, not running, missing a permission, or `init` has not been run | If `init` is missing or the reserved chats are gone, run `gemcue init --when-idle` in the background. If `reason` is `history_off`, ask the user to turn on Gemini History from the Gemini sidebar; do not turn it on for them. If `reason` is `sandboxed`, your sandbox blocked gemcue: ask the user whether the same command may run outside it. If `reason` is `no_spare_chat`, all reserved chats are assigned: follow `error`. Otherwise ask the user to follow the message |
 | 4 | Gemini stopped to wait for an answer | Ask the user first. With `asking`: tell the user what the prompt says, then run `gemcue wait --job ID --answer allow` (or `deny`) as they decide. Otherwise read the end of `reply` and, after asking the user, continue with `-c --job ID -p "answer"` |
 | 5 | This account lacks that model, thinking level or mode | Drop `--model` and `--effort` and send again; only report back if the user chose them |
 | 6 | Waited longer than `--queue` seconds: the user kept using Gemini, or all reserved chats were busy; `reason` `locked` means the screen stayed locked longer than `--lock-wait` seconds | The job was not sent. Follow the message and send later |
 | 7 | Done, but the reply has generated images, files or audio that stayed in the Gemini chat and did not reach the folder; `attachments` gives the counts | Read the text reply as usual. Do not send again. Save the images as files with `gemcue fetch ID --json`; `saved` lists the paths. It waits for a 1-second pause in the user's typing; each image takes the keyboard for about 0.4 seconds, and it leaves Gemini alone while the user is looking at it. Images already saved are skipped. If it stops early because the user is busy, the result has `left` (images remaining) and `stopped` (why); just run it again. What it cannot get (images after the first in a merged card, files, audio) is named in `error`; ask the user to save those from this job's chat in Gemini |
-| 8 | Gemini refused: `reply` is only a stock line such as "I'm just a language model and can't help with that" (recognized in Chinese, English and Japanese) | There is no answer, so do not treat it as a result. Asking again with a different `--model` or with `--mode task` often works. It uses more quota, so check with the user unless they already said to |
+| 8 | Gemini did not answer. With `reason` `empty_reply` the reply was empty; ask again with the `-c` command in `error`. With `gemini_failed`, Gemini failed partway through; its message is in `reply`, and you can send the same job again. Otherwise it refused: `reply` is only a stock line such as "I'm just a language model and can't help with that" (recognized in Chinese, English and Japanese) | There is no answer, so do not treat it as a result. Asking again with a different `--model` or with `--mode task` often works. It uses more quota, so check with the user unless they already said to |
 | 124 | Waited too long | Keep waiting with `gemcue wait --job ID`; do not send again |
 | 128 and above | Interrupted | Pick it up with `gemcue wait --job ID`; do not send again |
 
@@ -120,7 +119,7 @@ While the screen is locked, jobs queue and are sent after unlocking. This does n
 
 ## Consent
 
-When the user asks you to send something, that is their consent. Send it without asking again. The tool clicks Gemini's confirmation prompts for running commands, downloading Python packages and accessing the tool's own folders, and records each one in `approved`. Other prompts (sending messages, purchases, signing in) are never clicked; they return exit code 4 to you; ask the user before answering. If the user wants to decide every time, run `gemcue config --confirm ask`.
+When the user asks you to send something, that is their consent. Send it without asking again. The tool clicks Gemini's confirmation prompts for running commands, downloading Python packages and accessing the tool's own folders, and records each one in `approved`. Other prompts (sending messages, purchases, signing in) are never clicked; they return exit code 4 to you; ask the user before answering. Gemini runs ordinary commands without prompting. If the user wants to decide at every prompt, run `gemcue config --confirm ask`.
 
 ## Must follow
 

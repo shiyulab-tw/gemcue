@@ -96,7 +96,7 @@ def _tools():
              "answer": {"type": "string", "enum": ["allow", "deny"], "description": T("使用者對確認框的回答", "The user's answer to the confirmation prompt", "確認画面に対するユーザーの回答")},
              "wait_seconds": wait("gemcue_wait")}}},
         {"name": "gemcue_read",
-         "description": T("讀一件已經收回的回覆，不碰 Gemini。", "Read a collected reply again; does not touch Gemini.", "受け取り済みの返信を読みます。Gemini には触れません。"),
+         "description": T("讀一件已經收回的回覆，不碰 Gemini。", "Read a collected reply again; does not touch Gemini.", "受け取り済みの応答を読みます。Gemini には触れません。"),
          "inputSchema": {"type": "object", "properties": {"job": job, "project_dir": proj}}, "annotations": ro},
         {"name": "gemcue_fetch",
          "description": T("把留在 Gemini 對話裡的生圖存下來，回檔案路徑；檔案與音訊拿不到，請使用者在 Gemini 存。使用者在用電腦時會等空檔；結果有 left 代表還沒存完，再呼叫一次 gemcue_fetch。",
@@ -143,6 +143,9 @@ def _next(tool, code, res):
     if code == 7:
         return T("生圖呼叫 gemcue_fetch（帶 job）存；檔案與音訊請使用者在 Gemini 存", "Save generated images by calling gemcue_fetch with job; files and audio must be saved by the user in Gemini",
                  "生成画像は gemcue_fetch を job 付きで呼び出して保存してください。ファイルと音声は、ユーザーに Gemini で保存してもらってください")
+    if res.get("reason") == "gemini_failed":
+        return T("Gemini 那邊出錯中斷，照原本的內容再呼叫一次 gemcue_send。連續兩次都這樣就停下來告訴使用者", "Gemini failed on its side. Call gemcue_send again with the same content; if it happens twice in a row, stop and tell the user",
+                 "Gemini 側でエラーになりました。同じ内容で gemcue_send をもう一度呼び出してください。2 回続いたら中止し、ユーザーに伝えてください")
     if code == 8:
         return T("這不是答案。換一個 model 或改用 mode task 再送一次；會多用一次額度，使用者沒交代就先問他", "This is not an answer. Send it again with another model or with mode task; it uses more quota, so check with the user unless they already said to",
                  "これは回答ではありません。別の model か mode task でもう一度送ってください。利用枠をもう一度使うため、ユーザーの指示がなければ先に確認してください")

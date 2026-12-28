@@ -29,7 +29,7 @@ EPILOG = T("""範例：
   gemcue pause         暫停送件；gemcue resume 恢復，由使用者自己決定
   gemcue release       把這個專案專用的對話讓給別的專案；--list 看各分給誰
   gemcue doctor        檢查安裝與權限，不動畫面
-  gemcue agents-md --write    把使用說明寫進專案的 AGENTS.md，讓 Codex、Copilot、Cursor 等 agent 會用（Gemini CLI 加 --target gemini）
+  gemcue agents-md --write    把使用說明寫進專案的 AGENTS.md，讓 Codex、Copilot、Cursor 等 agent 會用
   gemcue mcp           以 MCP 伺服器執行；--print-config 印出各家的設定片段
 
 結束碼：0 完成　1 介面出錯（結果有 "sent": true 代表已送出，用 wait 接回，不要重送）　2 用法錯誤
@@ -57,7 +57,7 @@ EPILOG = T("""範例：
   gemcue pause         stop new jobs; gemcue resume allows them again (the user decides)
   gemcue release       give this project's reserved chats to other projects; --list shows who has which
   gemcue doctor        check installation and permissions without touching the screen
-  gemcue agents-md --write    add usage notes to the project's AGENTS.md for Codex, Copilot, Cursor and other agents (Gemini CLI: --target gemini)
+  gemcue agents-md --write    add usage notes to the project's AGENTS.md for Codex, Copilot, Cursor and other agents
   gemcue mcp           run as an MCP server; --print-config prints setup snippets for each client
 
 exit codes: 0 done   1 interface error (with "sent": true it was sent; use wait, do not send again)   2 usage error
@@ -76,8 +76,8 @@ Full rules: gemcue guide""",
   gemcue --folder ./プロジェクト --dry-run    送るファイルを表示するだけ
   gemcue init          インストール後に一度だけ。ユーザーが離れているときは --when-idle を付けます
   gemcue wait --job ID    待っている途中で中断したジョブを引き継ぐ
-  gemcue read ID       受け取り済みの返信をもう一度表示（Gemini には触れません）
-  gemcue fetch ID      返信にある生成画像をファイルに保存（終了コード 7 のとき）
+  gemcue read ID       受け取り済みの応答をもう一度表示（Gemini には触れません）
+  gemcue fetch ID      応答にある生成画像をファイルに保存（終了コード 7 のとき）
   gemcue jobs          各ジョブの ID と状態を一覧表示
   gemcue models        このアカウントで選べるモデル
   gemcue config        作業の種類ごとの既定のモデルと思考レベル
@@ -86,7 +86,7 @@ Full rules: gemcue guide""",
   gemcue pause         送信を一時停止。gemcue resume で再開（ユーザーが判断します）
   gemcue release       このプロジェクトの専用チャットを他のプロジェクトに譲る。--list で割り当てを表示
   gemcue doctor        インストールと権限を確認（画面には触れません）
-  gemcue agents-md --write    使い方をプロジェクトの AGENTS.md に書き、Codex、Copilot、Cursor などのエージェントが使えるようにする（Gemini CLI は --target gemini）
+  gemcue agents-md --write    使い方をプロジェクトの AGENTS.md に書き、Codex、Copilot、Cursor などのエージェントが使えるようにする
   gemcue mcp           MCP サーバーとして実行。--print-config で各クライアントの設定例を表示
 
 終了コード：0 完了　1 画面操作のエラー（結果に "sent": true があれば送信済み。wait で受け取ってください。再送はしないでください）　2 使い方の誤り
@@ -143,7 +143,7 @@ def common(ap):
     ap.add_argument("--queue", type=int, default=900, help=T("使用者正在用 Gemini，或固定對話都在忙時，最多排隊幾秒。預設 900", "Seconds to wait in line while the user is using Gemini or all reserved chats are busy. Default 900", "ユーザーが Gemini を使用中、または専用チャットがすべて使用中のときに順番を待つ最大秒数。既定 900"))
     ap.add_argument("--output-format", choices=("text", "json"), default="text")
     ap.add_argument("--json", dest="output_format", action="store_const", const="json", help=T("輸出 JSON，等同 --output-format json", "Output JSON, same as --output-format json", "JSON で出力。--output-format json と同じ"))
-    ap.add_argument("-o", "--output", type=Path, help=T("把回覆另存成檔案", "Also save the reply to this file", "返信をファイルにも保存する"))
+    ap.add_argument("-o", "--output", type=Path, help=T("把回覆另存成檔案", "Also save the reply to this file", "応答をファイルにも保存する"))
     ap.add_argument("-q", "--quiet", action="store_true", help=T("不顯示進度", "Do not show progress", "進行状況を表示しない"))
 
 
@@ -574,12 +574,12 @@ def cmd_release(argv):
 
 def cmd_read(argv):
     ap = Parser(prog="gemcue read", description=T("再拿一次已經收回的回覆，不碰 Gemini。輸出被截斷或寫檔失敗時用", "Print a collected reply again without touching Gemini, for when output was cut off or writing a file failed",
-                                                  "受け取り済みの返信をもう一度表示します。Gemini には触れません。出力が途中で切れたときや、ファイルへの書き込みに失敗したときに使います"))
+                                                  "受け取り済みの応答をもう一度表示します。Gemini には触れません。出力が途中で切れたときや、ファイルへの書き込みに失敗したときに使います"))
     ap.add_argument("job", nargs="?", help=T("件號。沒給就用目前資料夾送出的上一件", "Job ID. Without it, the last job sent from this directory", "ジョブ ID。指定しない場合は、現在のフォルダから最後に送ったジョブ"))
     ap.add_argument("--job", dest="job_opt", help=argparse.SUPPRESS)
     ap.add_argument("--output-format", choices=("text", "json"), default="text")
     ap.add_argument("--json", dest="output_format", action="store_const", const="json")
-    ap.add_argument("-o", "--output", type=Path, help=T("把回覆另存成檔案", "Also save the reply to this file", "返信をファイルにも保存する"))
+    ap.add_argument("-o", "--output", type=Path, help=T("把回覆另存成檔案", "Also save the reply to this file", "応答をファイルにも保存する"))
     a = ap.parse_args(argv)
     from . import core
     res = core.read(a.job or a.job_opt)
@@ -606,7 +606,7 @@ def exit_on_signals():
 
 def cmd_fetch(argv):
     ap = Parser(prog="gemcue fetch", description=T("把一件回覆裡的生圖存成檔案，不會重送。等使用者打字停 1 秒才動手，每張圖鍵盤會被借走約 0.4 秒；存好的不重存", "Save a job's generated images as files; never sends again. Waits for a 1-second pause in typing; each image takes the keyboard for about 0.4 seconds. Skips images already saved",
-                                                   "ジョブの返信にある生成画像をファイルに保存します。再送はしません。ユーザーの入力が 1 秒止まってから始め、画像 1 枚につきキーボードを約 0.4 秒借ります。保存済みの画像は飛ばします"))
+                                                   "ジョブの応答にある生成画像をファイルに保存します。再送はしません。ユーザーの入力が 1 秒止まってから始め、画像 1 枚につきキーボードを約 0.4 秒借ります。保存済みの画像は飛ばします"))
     ap.add_argument("job", nargs="?", help=T("件號。沒給就用目前資料夾送出的上一件", "Job ID. Without it, the last job sent from this directory", "ジョブ ID。指定しない場合は、現在のフォルダから最後に送ったジョブ"))
     ap.add_argument("--job", dest="job_opt", help=argparse.SUPPRESS)
     ap.add_argument("--dir", type=Path, help=T("存到哪個資料夾。預設是這件的資料夾（純文字件是送出時的工作目錄）底下的 gemcue-件號", "Where to save. Default: gemcue-<job ID> inside the job's folder (for text-only jobs, the directory it was sent from)",
@@ -637,7 +637,7 @@ def save_output(a, res):
         a.output.expanduser().write_text(res["reply"])
     except OSError as e:
         res["output_error"] = T(f"寫不進 {a.output}：{e}", f"Cannot write {a.output}: {e}", f"{a.output} に書き込めません：{e}")
-        print(T(f"[gemcue] {res['output_error']}，回覆照樣印在下面", f"[gemcue] {res['output_error']}. The reply is printed below anyway", f"[gemcue] {res['output_error']}。返信は下に表示します"), file=sys.stderr)
+        print(T(f"[gemcue] {res['output_error']}，回覆照樣印在下面", f"[gemcue] {res['output_error']}. The reply is printed below anyway", f"[gemcue] {res['output_error']}。応答は下に表示します"), file=sys.stderr)
         a.output = None
 
 
@@ -717,15 +717,15 @@ def _strip(text, path):
 
 def cmd_agents_md(argv):
     ap = Parser(prog="gemcue agents-md", description=T(
-        "印出一段給各家 agent 讀的使用說明（Codex、Copilot、Cursor、opencode 讀 AGENTS.md；Gemini CLI 用 --target gemini）。加 --write 才寫進目前專案，用起訖標記包住，可重跑、可用 --remove 拿掉。"
+        "印出一段給各家 agent 讀的使用說明（Codex、Copilot、Cursor、opencode 讀 AGENTS.md）。加 --write 才寫進目前專案，用起訖標記包住，可重跑、可用 --remove 拿掉。"
         "說明的語言跟著這台電腦；多人共用的專案要英文版就加 GEMCUE_LANG=en",
-        "Print a short usage note for coding agents (Codex, Copilot, Cursor and opencode read AGENTS.md; for Gemini CLI use --target gemini). Add --write to put it in the current project, wrapped in markers; safe to rerun, and --remove takes it out. "
+        "Print a short usage note for coding agents (Codex, Copilot, Cursor and opencode read AGENTS.md). Add --write to put it in the current project, wrapped in markers; safe to rerun, and --remove takes it out. "
         "The note follows this computer's language; set GEMCUE_LANG=en for an English note in a shared project",
-        "各エージェント向けの短い使い方を表示します（Codex、Copilot、Cursor、opencode は AGENTS.md を読みます。Gemini CLI は --target gemini）。--write を付けると現在のプロジェクトに書き込みます。目印で囲むので何度実行しても安全で、--remove で取り除けます。説明の言語はこのパソコンに従います。共有プロジェクトで英語版にするには GEMCUE_LANG=en を付けてください"))
+        "各エージェント向けの短い使い方を表示します（Codex、Copilot、Cursor、opencode は AGENTS.md を読みます）。--write を付けると現在のプロジェクトに書き込みます。目印で囲むので何度実行しても安全で、--remove で取り除けます。説明の言語はこのパソコンに従います。共有プロジェクトで英語版にするには GEMCUE_LANG=en を付けてください"))
     ap.add_argument("--target", choices=tuple(TARGETS), default="agents",
-                    help=T("寫到哪個檔：agents（AGENTS.md，預設）、gemini（GEMINI.md，Gemini CLI）、copilot（.github/copilot-instructions.md）、cursor（.cursor/rules/gemcue.mdc）",
-                           "Which file: agents (AGENTS.md, default), gemini (GEMINI.md, Gemini CLI), copilot (.github/copilot-instructions.md), cursor (.cursor/rules/gemcue.mdc)",
-                           "書き込むファイル：agents（AGENTS.md、既定）、gemini（GEMINI.md、Gemini CLI）、copilot（.github/copilot-instructions.md）、cursor（.cursor/rules/gemcue.mdc）"))
+                    help=T("寫到哪個檔：agents（AGENTS.md，預設）、gemini（GEMINI.md）、copilot（.github/copilot-instructions.md）、cursor（.cursor/rules/gemcue.mdc）",
+                           "Which file: agents (AGENTS.md, default), gemini (GEMINI.md), copilot (.github/copilot-instructions.md), cursor (.cursor/rules/gemcue.mdc)",
+                           "書き込むファイル：agents（AGENTS.md、既定）、gemini（GEMINI.md）、copilot（.github/copilot-instructions.md）、cursor（.cursor/rules/gemcue.mdc）"))
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--write", action="store_true", help=T("寫進目前資料夾的那個檔", "Write it into that file in the current folder", "現在のフォルダのそのファイルに書き込む"))
     g.add_argument("--remove", action="store_true", help=T("從那個檔拿掉 gemcue 這一段", "Take the gemcue section out of that file", "そのファイルから gemcue の部分を取り除く"))
@@ -837,7 +837,8 @@ def main(argv=None):
                          exclude=a.exclude, include_secrets=a.include_secrets, resume=a.resume, kind=a.kind,
                          given=tuple(n for n in ("model", "effort") if getattr(a, n))))
     except OSError as e:
-        main_error(UsageError(f"{e.filename or ''}: {e.strerror or e}"), as_json)
+        from . import core
+        main_error(core.sandboxed(e) or UsageError(f"{e.filename or ''}: {e.strerror or e}"), as_json)
     except DeskError as e:
         main_error(e, as_json)
     except Exception as e:

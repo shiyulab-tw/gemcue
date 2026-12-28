@@ -1,16 +1,17 @@
+import errno
 import json
 import os
 import re
 import secrets
 import shutil
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 from . import files, system
 from .ax import UI, borrowed_clipboard, names
 from .markdown import from_html
-from .errors import Busy, Declined, DeskError, HistoryOff, Incomplete, Locked, NeedsInput, NeedWindow, NoChoice, NoSpare, NoticeOpen, NothingPending, NotReady, NotRunning, Refused, Stuck, Timeout, Unavailable, UsageError, UsageLimit, T, internal, sep
+from .errors import Busy, Declined, DeskError, HistoryOff, Incomplete, Locked, NeedsInput, NeedWindow, NoChoice, NoSpare, NoticeOpen, NothingPending, NotReady, NotRunning, Refused, Sandboxed, Stuck, Timeout, Unavailable, UsageError, UsageLimit, T, internal, sep
 
 STATE = system.DATA
 SLOTS = 3
@@ -57,6 +58,14 @@ def _load(name, default):
         return json.loads((STATE / name).read_text())
     except (OSError, ValueError):
         return default
+
+
+def sandboxed(e):
+    if e.errno != errno.EPERM or not str(e.filename or "").startswith((str(STATE), str(files.ROOT))):
+        return None
+    return Sandboxed(T("這個指令在 agent 的沙盒裡執行，讀寫不到 gemcue 的資料夾。先問使用者能不能在沙盒外執行同一個指令，或改接 MCP：gemcue mcp --print-config",
+                       "This command ran inside the agent's sandbox, which blocks gemcue's own folder. Ask the user whether the same command may run outside the sandbox, or connect over MCP: gemcue mcp --print-config",
+                       "このコマンドはエージェントのサンドボックス内で実行されたため、gemcue のフォルダを読み書きできません。サンドボックスの外で同じコマンドを実行してよいかユーザーに確認するか、MCP で接続してください：gemcue mcp --print-config"))
 
 
 def _save(name, data):
@@ -222,7 +231,8 @@ def _current(ui: UI):
 
 def _minimized(ui):
     w = ui.main() if hasattr(ui, "main") else None
-    return w is not None and ui.attr(w, "AXMinimized") is True
+    from .ax import hidden
+    return w is not None and (ui.attr(w, "AXMinimized") is True or hidden(ui))
 
 
 def _open_menu(ui: UI):
@@ -230,7 +240,7 @@ def _open_menu(ui: UI):
     if not sel:
         return [], None
     if _minimized(ui):
-        raise NeedWindow(T("Gemini 視窗縮在 Dock，要還原才能開模型選單", "Gemini's window is minimized; it must be restored to open the model menu", "Gemini のウインドウが最小化されています。モデルメニューを開くには元に戻す必要があります"))
+        raise NeedWindow(T("Gemini 視窗縮在 Dock 或隱藏著，要叫出來才能開模型選單", "Gemini's window is minimized or hidden; it must be shown to open the model menu", "Gemini のウインドウが最小化または非表示になっています。モデルメニューを開くには表示する必要があります"))
     from .ax import QUICK_RETRY
     new = None
     for _ in range(4):
@@ -311,6 +321,7 @@ def set_usable(model, ok):
 def tier(labels, want):
     ok = usable()
     good = [x for x in labels if ok.get(_key(x)) is True]
+    good = [x for x in good if _NAME.fullmatch(_key(x))] or good
     if not good:
         return None
     return good[0] if want == "fastest" else good[-1]
@@ -467,10 +478,10 @@ def _none_seen(kind, on, save=False):
     return bool(on) and seen.get(kind) == now
 
 
-def select_model(ui: UI, want, spent=None):
+def select_model(ui: UI, want, spent=None, look=False):
     key, on = _load("tops.json", {}).get(want) if want in TIERS else want, _current(ui) or ""
     word = (key or "").split()[-1].lower() if key else ""
-    if (len(word) >= 3 or not word.isascii()) and re.search(rf"(?<![a-z0-9]){re.escape(word)}(?![a-z0-9])", on.lower()):
+    if not look and (len(word) >= 3 or not word.isascii()) and re.search(rf"(?<![a-z0-9]){re.escape(word)}(?![a-z0-9])", on.lower()):
         return _key(key)
     none = NoChoice(T("這個帳號不能選模型，由 Gemini 自動決定。拿掉 --model 重送就好", "This account cannot choose a model; Gemini decides. Send again without --model", "このアカウントではモデルを選べず、Gemini が自動で決めます。--model を外してもう一度送ってください"))
     if _none_seen("model", on):
@@ -515,8 +526,7 @@ def select_model(ui: UI, want, spent=None):
             chosen = pick(labels, want)
         key = _key(chosen)
         if key in gone:
-            raise UsageLimit(T(f"「{key}」現在不能用，沒有送出。Gemini 寫著：「{gone[key]}」", f"\"{key}\" is not available right now; not sent. Gemini says: \"{gone[key]}\"",
-                               f"「{key}」は現在利用できないため、送信していません。Gemini の表示：「{gone[key]}」"))
+            raise _used_up(key, gone[key])
         ok = usable().get(key)
         if ok is False:
             raise Unavailable(T(f"「{key}」在這個帳號上不能用。升級方案後請跑 gemcue models --unlock \"{key}\"", f"\"{key}\" is not available on this account. After upgrading, run gemcue models --unlock \"{key}\"",
@@ -577,6 +587,20 @@ def _selected(ui: UI, opts):
     return next((_key(ui.label(b)) for b in opts if ui.attr(b, "AXSelected")), None)
 
 
+def _used_up(key, why):
+    return UsageLimit(T(f"「{key}」現在不能用，沒有送出。Gemini 寫著：「{why}」", f"\"{key}\" is not available right now; not sent. Gemini says: \"{why}\"",
+                        f"「{key}」は現在利用できないため、送信していません。Gemini の表示：「{why}」"))
+
+
+def _check_spent(ui, btns, labels, on):
+    gone = _spent(labels)
+    ticked = next((_key(x) for x, b in zip(labels, btns) if ui.attr(b, "AXSelected") is True), None)
+    key = ticked if ticked in gone else next((k for k in gone if k.split()[-1].lower() in on.lower().split()), None)
+    if key:
+        _close_menu(ui, labels)
+        raise _used_up(key, gone[key])
+
+
 def select_effort(ui: UI, want):
     seen, on = _load("efforts.json", {}), _current(ui) or ""
     now = on.split()
@@ -593,6 +617,7 @@ def select_effort(ui: UI, want):
         time.sleep(1)
         btns, think = _open_menu(ui)
         labels = [ui.label(b) for b in btns]
+    _check_spent(ui, btns, labels, on)
     if not think:
         _close_menu(ui, labels)
         if not any(k in seen for k in EFFORTS):
@@ -633,29 +658,14 @@ def select_effort(ui: UI, want):
     time.sleep(0.8)
     _close_menu(ui, labels)
     btns, think = _open_menu(ui)
+    labels = [ui.label(b) for b in btns]
+    if not think:
+        _check_spent(ui, btns, labels, on)
     now = _selected(ui, _effort_options(ui, think)) if think else None
-    _close_menu(ui, [ui.label(b) for b in btns])
+    _close_menu(ui, labels)
     if now != _key(chosen):
         raise Unavailable(T(f"思考程度換不到「{_key(chosen)}」，目前是「{now}」", f"Could not switch thinking level to \"{_key(chosen)}\"; it is still \"{now}\"", f"思考レベルを「{_key(chosen)}」に変更できませんでした。現在は「{now}」です"))
     return old
-
-
-def restore(ui: UI, old, log):
-    if not old:
-        return None
-    kept = sep().join(str(v) for v in old.values() if v)
-    if ui.active():
-        log(T(f"使用者正在用 Gemini，沒有換回原本的設定：{kept}", f"The user is using Gemini, so the original setting was not restored: {kept}", f"ユーザーが Gemini を使用中のため、元の設定に戻していません：{kept}"))
-        return kept
-    try:
-        if old.get("model"):
-            select_model(ui, old["model"])
-        if old.get("effort"):
-            select_effort(ui, old["effort"])
-    except DeskError as e:
-        log(T(f"沒能換回原本的設定「{kept}」：{e}", f"Could not restore the original setting \"{kept}\": {e}", f"元の設定「{kept}」に戻せませんでした：{e}"))
-        return kept
-    return None
 
 
 def list_models(log):
@@ -742,6 +752,13 @@ def _set_slot(name, **kw):
 
 def _row(ui: UI, chat):
     return next((b for b in _rows(ui) if ui.ident(b) == chat), None)
+
+
+def _find_row(ui: UI, chat, tries=4, gap=1.0):
+    for left in range(tries - 1, -1, -1):
+        if (row := _row(ui, chat)) or not left:
+            return row
+        time.sleep(gap)
 
 
 def _rows(ui: UI):
@@ -857,7 +874,7 @@ def _init_once(count, log, timeout, renew, idle, done, front=None):
         if renew:
             todo = [n for n in names if n not in done]
         else:
-            todo = [n for n in names if n not in old or old[n].get("retired") or not _row(ui, old[n]["chat"])]
+            todo = [n for n in names if n not in old or old[n].get("retired") or not _find_row(ui, old[n]["chat"])]
         busy = [n for n in todo if n in old and _busy(old[n])]
         if busy:
             raise Busy(T(f"{'、'.join(busy)} 還有工作在跑，等做完再{'換新' if renew else '重建'}", f"{', '.join(busy)} still has a job running; {'renew' if renew else 'rebuild'} after it finishes",
@@ -983,7 +1000,8 @@ def media(ui: UI):
     return got
 
 
-def _media_after(st):
+def _media_after(st, show=False):
+    from .ax import unminimized
     before = st.get("media_before")
     if before is None:
         return None
@@ -992,11 +1010,19 @@ def _media_after(st):
             return None
         with lock(timeout=MEDIA_LOCK):
             ui = UI()
-            _go(ui, st)
-            now = media(ui)
+            with unminimized(ui) if show else nullcontext():
+                _go(ui, st)
+                end = time.monotonic() + (SHOW_WAIT if show else 0)
+                while True:
+                    new = {k: max(0, v - before.get(k, 0)) for k, v in media(ui).items()}
+                    if any(new.values()) or time.monotonic() >= end:
+                        break
+                    time.sleep(0.5)
+                if not any(new.values()) and _minimized(ui):
+                    return None
     except Exception:
         return None
-    return {k: max(0, v - before.get(k, 0)) for k, v in now.items()}
+    return new
 
 
 def submit(ui: UI, prompt: str, at_desk=False, track=None):
@@ -1125,7 +1151,7 @@ def copy_reply(ui: UI):
         return None
     with borrowed_clipboard() as (pb, mine):
         n, t0 = pb.changeCount(), time.time()
-        ui.press(btns[-1], T("複製回覆", "copy reply", "返信のコピー"))
+        ui.press(btns[-1], T("複製回覆", "copy reply", "応答のコピー"))
         while pb.changeCount() == n and time.time() - t0 < 5:
             time.sleep(0.1)
         if pb.changeCount() == n:
@@ -1227,7 +1253,7 @@ def read(jid=None):
         raise UsageError(T(f"{st['id']} 還沒收回結果，用 gemcue wait --job {st['id']}", f"{st['id']} has not been collected yet; use gemcue wait --job {st['id']}",
                            f"{st['id']} はまだ受け取っていません。gemcue wait --job {st['id']} を使ってください"))
     if "reply" not in st:
-        raise UsageError(T(f"{st['id']} 沒有存回覆（這一件是舊版送的）", f"{st['id']} has no saved reply (sent by an older version)", f"{st['id']} の返信は保存されていません（古いバージョンで送ったジョブです）"))
+        raise UsageError(T(f"{st['id']} 沒有存回覆（這一件是舊版送的）", f"{st['id']} has no saved reply (sent by an older version)", f"{st['id']} の応答は保存されていません（古いバージョンで送ったジョブです）"))
     res = {"status": "ok", "job": st["id"], "mode": "task" if st.get("folder") else "chat", "reply": st["reply"],
            "model": st.get("model_used"), **({"folder": st["folder"]} if st.get("folder") else {})}
     res["code"] = _media_code(st, res)
@@ -1277,14 +1303,14 @@ def _go(ui: UI, st):
         save_job(st)
         raise DeskError(T(f"{st['id']} 送出後沒記到是哪個對話，工具找不回結果。回覆在 Gemini 側欄最新的對話裡，"
                         f"開頭是「{st.get('first', '')}」。不要重送，請使用者自己看", f"{st['id']} was sent, but which chat it went to was not recorded, so the tool cannot fetch the result. The reply is in the newest chat in Gemini's sidebar, starting with \"{st.get('first', '')}\". Do not send it again; ask the user to look",
-                          f"{st['id']} は送信済みですが、どのチャットに送ったかを記録できず、結果を取得できません。返信は Gemini のサイドバーで一番新しいチャットにあり、「{st.get('first', '')}」で始まります。再送せず、ユーザーに確認してもらってください"))
-    row = _row(ui, st["chat"])
+                          f"{st['id']} は送信済みですが、どのチャットに送ったかを記録できず、結果を取得できません。応答は Gemini のサイドバーで一番新しいチャットにあり、「{st.get('first', '')}」で始まります。再送せず、ユーザーに確認してもらってください"))
+    row = _find_row(ui, st["chat"])
     if row and same_chat(ui.label(row), ui.title()) and _here(ui, st) and _opened(ui, st["chat"]):
         return
     _hands_off(ui)
     if not row:
-        raise DeskError(T("側欄找不到這一件的對話，可能被刪掉了。側欄收起來的話請展開", "Cannot find this job's chat in the sidebar; it may have been deleted. Expand the sidebar if it is collapsed",
-                          "このジョブのチャットがサイドバーに見つかりません。削除された可能性があります。サイドバーを閉じている場合は開いてください"))
+        raise DeskError(T("側欄裡讀不到這一件的對話。側欄收起來的話請展開；沒有收起來的話，過一會再執行一次", "Cannot read this job's chat in the sidebar. Expand the sidebar if it is collapsed; otherwise run this again in a moment",
+                          "このジョブのチャットをサイドバーで読み取れません。サイドバーを閉じている場合は開いてください。開いている場合は、少し待ってからもう一度実行してください"))
     ui.press(row, T("切換對話", "switch chat", "チャットの切り替え"))
     ui.wait(lambda: _here(ui, st) and _opened(ui, st["chat"]), 8, T("切換對話", "switch chat", "チャットの切り替え"))
     time.sleep(0.5)
@@ -1308,7 +1334,7 @@ def known_card(texts, stage=None):
     for i, t in enumerate(texts[:-1]):
         if t.strip() in command:
             return "command", texts[i + 1]
-    python = {n.replace("*", "") for n in names("INLINE_CONFIRMATION_PYTHON_PACKAGE_DOWNLOAD_TITLE")}
+    python = {n.replace("*", "") for n in names("INLINE_CONFIRMATION_PYTHON_PACKAGE_DOWNLOAD_TITLE", "INLINE_CONFIRMATION_PYTHON_PACKAGE_DOWNLOAD_BODY")}
     for t in texts:
         if t.replace("*", "").strip() in python:
             return "python_packages", t.replace("*", "").strip()
@@ -1345,9 +1371,25 @@ def _answer_card(ui: UI, st, log, answer=None):
     return True
 
 
-def _screen(ui: UI):
-    vs = (ui.attr(e, "AXValue") for e in ui.all(lambda e: ui.role(e) == "AXStaticText"))
+def _screen(ui: UI, new=False):
+    es = ui.all(lambda e: ui.role(e) == "AXStaticText" or new and ui.ident(e) == USER_MSG)
+    if new:
+        es = _after_user(ui, es)
+    vs = (ui.attr(e, "AXValue") for e in es)
     return "\n".join(v for v in vs if isinstance(v, str) and v)
+
+
+FAILED = "chat.failedTurnErrorView"
+
+
+def _after_user(ui, es):
+    return es[max((i for i, e in enumerate(es) if ui.ident(e) == USER_MSG), default=-1) + 1:]
+
+
+def _failed(ui):
+    es = _after_user(ui, ui.all(lambda e: ui.ident(e) in (USER_MSG, FAILED)))
+    vs = [ui.attr(e, "AXValue") for e in es if ui.role(e) == "AXStaticText"]
+    return "\n".join(v for v in vs if isinstance(v, str) and v and v != "warning") or None
 
 
 MENU, ITEMS = "(menu)", "(items)"
@@ -1370,7 +1412,13 @@ def _choose(ui, model, effort, old, given=("model", "effort"), spent=None):
         if not want:
             continue
         try:
-            was = select(ui, want, spent) if name == "model" else select(ui, want)
+            try:
+                was = select(ui, want, spent) if name == "model" else select(ui, want)
+            except UsageLimit:
+                if name == "model" or model not in TIERS:
+                    raise
+                select_model(ui, model, spent, look=True)
+                was = select(ui, want)
         except NoChoice:
             if name in given:
                 raise
@@ -1490,7 +1538,7 @@ def _my_turn(ui, st, resume):
 def _take_slot(ui, st, log=None):
     owner, found = _owner(st["cwd"]), False
     for name, s in _free_slots(st):
-        if not _row(ui, s["chat"]):
+        if not _find_row(ui, s["chat"]):
             continue
         found = True
         st.update(slot=name, stage=s["stage"], chat=s["chat"])
@@ -1642,6 +1690,7 @@ def _record(st, now, track, stage, replies, unsure=False):
     st.pop("revived", None)
     st.pop("reply", None)
     st.pop("orphaned", None)
+    st.pop("failed", None)
     st.update(pending=True, sent=time.time(), pid=os.getpid(), approved=[])
     save_job(st)
     if stage:
@@ -1693,7 +1742,8 @@ def _wait_task(st, limit, log, answer, lock_wait=None):
                         with ui.still():
                             _go(ui, st)
                             card = _answer_card(ui, st, log, answer)
-                            running, text = bool(ui.by_id("stop_button")), _screen(ui)
+                            running, text = bool(ui.by_id("stop_button")), _screen(ui, new=True)
+                            failed = None if running else _failed(ui)
                     finally:
                         looked = time.monotonic()
                         gap = max(LOOK, 3 * (looked - began))
@@ -1705,6 +1755,9 @@ def _wait_task(st, limit, log, answer, lock_wait=None):
             answer = None
             if card is False:
                 return False, st["asking"]
+            if failed and not locked:
+                st["failed"] = True
+                return False, failed
             if locked:
                 idle, last, changed = 0, None, time.monotonic()
             else:
@@ -1712,8 +1765,11 @@ def _wait_task(st, limit, log, answer, lock_wait=None):
                 if snap != last:
                     last, changed = snap, time.monotonic()
                 idle = 0 if running or card else idle + 1
-                if idle >= 2 or time.monotonic() - changed > STALL:
+                if idle >= 2:
                     return False, text[-2000:]
+                if time.monotonic() - changed > STALL:
+                    raise Timeout(T(f"Gemini 已經 {STALL // 60} 分鐘沒有任何動靜，可能卡住了", f"Gemini has shown no activity for {STALL // 60} minutes and may be stuck",
+                                    f"Gemini に {STALL // 60} 分間動きがありません。止まっている可能性があります"))
         time.sleep(1)
 
 
@@ -1744,6 +1800,11 @@ def _wait_chat(st, limit, log, answer, lock_wait=None):
                 if card is False:
                     return False, st["asking"]
 
+                failed = None if locked or ui.by_id("stop_button") else _failed(ui)
+                if failed:
+                    st["failed"] = True
+                    return False, failed
+
                 def ended():
                     n = len(ui.all(lambda e: ui.ident(e) == "copy-button"))
                     late = n and not locked and time.time() - st["sent"] > 15
@@ -1761,7 +1822,7 @@ def _wait_chat(st, limit, log, answer, lock_wait=None):
                 else:
                     idle = idle or time.monotonic()
                     if time.monotonic() - idle > 20:
-                        return False, _screen(ui)[-2000:]
+                        return False, _screen(ui, new=True)[-2000:]
             bad = 0
         except Busy:
             pass
@@ -1795,7 +1856,7 @@ def run(*args, **kw):
         except DeskError:
             raise
         except OSError as e:
-            raise DeskError(str(e)) from e
+            raise sandboxed(e) or DeskError(str(e)) from e
         except Exception as e:
             raise internal(e) from e
     except DeskError as e:
@@ -1815,6 +1876,8 @@ def run(*args, **kw):
 _awake = system.awake
 
 
+PICTURE = "\ufffc"
+SHOW_WAIT = 4
 GEN_REF = "watermarked_img_"
 
 
@@ -1842,8 +1905,27 @@ def refused(text, asked=""):
     return 0 < len(t) <= 160 and bool(_ME.search(head) and _SELF.search(head) and _CANT.search(t)) and not _ABOUT_AI.search(asked or "")
 
 
+def _blank(st, res):
+    if "reply" not in st and "reply" not in res or (st.get("reply") or res.get("reply") or "").strip() or any(res.get(k) for k in ("created", "modified", "not_applied", "conflicts", "blocked")):
+        return False
+    att = st.get("attachments")
+    return att is not None and not any(att.get(k) for k in MEDIA) and None not in [att.get(k) for k in MEDIA]
+
+
 def _media_code(st, res):
+    if st.get("failed"):
+        res.update(status="failed", reason="gemini_failed", error=T(
+            "Gemini 這一輪出錯中斷，沒有完成，它寫的原因在 reply。這是 Gemini 那邊的狀況，照原本的內容重新送一次。已經放回的檔案可能只寫到一半。連續兩次都這樣就停下來告訴使用者",
+            "Gemini failed partway through and did not finish; its message is in reply. The problem is on Gemini's side, so send the same job again. Any files already copied back may be incomplete. If it happens twice in a row, stop and tell the user",
+            "Gemini が途中でエラーになり、完了していません。Gemini が表示した内容は reply にあります。Gemini 側の問題なので、同じ内容でもう一度送信してください。戻されたファイルは書きかけの可能性があります。2 回続いたら中止し、ユーザーに伝えてください"))
+        return Refused.code
     code = _left_code(st, res)
+    if code == 0 and _blank(st, res):
+        res.update(status="empty", reason="empty_reply", error=T(
+            f"Gemini 回了空白，沒有文字，也沒有圖或檔案，不要當成做完了。可以在同一個對話請它再做一次：gemcue -c --job {st['id']} -p \"剛才沒有收到內容，請再做一次\"。再問會多用使用者的額度，除非他說過可以，先問他",
+            f"Gemini returned an empty reply: no text, image or file, so do not treat the job as done. You can ask again in the same chat: gemcue -c --job {st['id']} -p \"Nothing came through. Please try again\". Asking again uses more of the user's quota, so check with the user unless they already said to",
+            f"Gemini の応答が空でした。テキストも画像もファイルもないため、完了として扱わないでください。同じチャットでもう一度頼めます：gemcue -c --job {st['id']} -p \"内容が届きませんでした。もう一度お願いします\"。利用枠をもう一度使うため、ユーザーの指示がなければ先に確認してください"))
+        return Refused.code
     if code == 0 and not (res.get("created") or res.get("modified") or res.get("not_applied")) and refused(st.get("reply") or res.get("reply"), f"{st.get('first', '')} {st.get('head', '')}"):
         res.update(status="refused", error=T(
             "Gemini 沒有回答，reply 只是它固定的拒答說詞，不要當成結果。通常是 Gemini 暫時的狀況，換一個 --model 或改用 --mode task 再問，多半會恢復。再問會多用一次額度，使用者沒交代就先問他",
@@ -1856,16 +1938,17 @@ def _media_code(st, res):
 
 
 def _left_code(st, res):
-    att = st.get("attachments")
+    att, reply, unseen = st.get("attachments"), st.get("reply") or res.get("reply") or "", False
     if att is None:
-        if GEN_REF in (st.get("reply") or res.get("reply") or ""):
+        unseen = reply.strip() == PICTURE
+        if GEN_REF in reply or unseen:
             att = {"images": None, "files": 0, "audio": 0, "fetched": {}}
         else:
             if "media_before" in st:
                 res["attachments"] = None
                 res["note"] = T("沒能數回覆裡有沒有生圖或檔案（Gemini 正在被使用、螢幕鎖定，或送出前沒數到）。回覆提到圖或檔案，就請使用者到 Gemini 這件的對話裡確認",
                                 "Could not count images or files in the reply (Gemini is in use, the screen is locked, or there was no count before sending). If the reply mentions images or files, ask the user to check this job's chat in Gemini",
-                                "返信に画像やファイルがあるかを数えられませんでした（Gemini が使用中、画面がロック中、または送信前に数えていないため）。返信で画像やファイルに触れている場合は、ユーザーに Gemini でこのジョブのチャットを確認してもらってください")
+                                "応答に画像やファイルがあるかを数えられませんでした（Gemini が使用中、画面がロック中、または送信前に数えていないため）。応答で画像やファイルに触れている場合は、ユーザーに Gemini でこのジョブのチャットを確認してもらってください")
             return 0
     res["attachments"] = {k: v for k, v in att.items() if k != "saved"}
     done = att.get("fetched") if isinstance(att.get("fetched"), dict) else {}
@@ -1884,15 +1967,19 @@ def _left_code(st, res):
     if stuck:
         how.append(T(f"其中 {stuck} 張跟同一則回覆的第一張合成一張卡片，工具拿不到，請使用者在 Gemini 這件的對話裡存",
                      f"{stuck} of them are merged into one card with the first image of the same reply and cannot be fetched; ask the user to save them from this job's chat in Gemini",
-                     f"そのうち {stuck} 枚は同じ返信の最初の画像と 1 枚のカードにまとまっていて取得できません。ユーザーに Gemini でこのジョブのチャットから保存してもらってください"))
-    if left.get("images", 0) is None or left.get("files") or left.get("audio"):
+                     f"そのうち {stuck} 枚は同じ応答の最初の画像と 1 枚のカードにまとまっていて取得できません。ユーザーに Gemini でこのジョブのチャットから保存してもらってください"))
+    if unseen:
+        how.append(T(f"Gemini 的視窗縮著或隱藏，圖還沒畫出來。用 gemcue fetch {st['id']} 存成檔案，它會等使用者 20 秒沒動，暫時叫出視窗，存完放回原樣",
+                     f"Gemini's window is minimized or hidden, so the images are not drawn yet. Save them with gemcue fetch {st['id']}; it waits until the user is idle for 20 seconds, shows the window briefly, then puts it back",
+                     f"Gemini のウインドウが最小化または非表示のため、画像がまだ表示されていません。gemcue fetch {st['id']} で保存できます。操作が 20 秒止まるのを待って一時的に表示し、終わると元に戻します"))
+    elif left.get("images", 0) is None or left.get("files") or left.get("audio"):
         how.append(T("數不到張數的生圖、檔案與音訊還不能自動取回，請使用者在 Gemini 打開這件的對話，在上面按右鍵存下來",
                      "Images that could not be counted, files and audio cannot be fetched automatically yet; ask the user to open this job's chat in Gemini and save them with a right-click",
                      "数を確認できない画像、ファイル、音声はまだ自動で取得できません。ユーザーに Gemini でこのジョブのチャットを開き、右クリックで保存してもらってください"))
     res.update(status="incomplete", sent=True,
                error=T(f"做完了，但回覆裡有 {what}還留在 Gemini 的對話裡，沒有進資料夾。文字回覆照常拿到了。不要重送。",
                        f"Done, but the reply has {what} that stayed in the Gemini chat and did not reach the folder. The text reply was collected. Do not send again. ",
-                       f"完了しましたが、返信に含まれる{what}は Gemini のチャットに残っており、フォルダには入っていません。テキストの返信は受け取り済みです。再送しないでください。") + T("；", "; ", "。").join(how) + T("。", ".", "。"))
+                       f"完了しましたが、応答に含まれる{what}は Gemini のチャットに残っており、フォルダには入っていません。テキストの応答は受け取り済みです。再送しないでください。") + T("；", "; ", "。").join(how) + T("。", ".", "。"))
     return Incomplete.code
 
 
@@ -1954,7 +2041,7 @@ def _run(hold, prompt=None, folder=None, model=None, effort=None, timeout=None, 
                 except NeedWindow:
                     track["window"] = True
             if _minimized(ui) and time.monotonic() < track.get("quiet", 0):
-                raise Busy(T("剛才還原過 Gemini 視窗但沒送成，隔一陣子再試，不讓視窗一直跳", "Gemini's window was just restored but the job could not be sent; waiting before trying again so the window does not keep popping up",
+                raise Busy(T("剛才叫出過 Gemini 視窗但沒送成，隔一陣子再試，不讓視窗一直跳", "Gemini's window was just restored but the job could not be sent; waiting before trying again so the window does not keep popping up",
                              "Gemini のウインドウを元に戻しましたが送信できませんでした。ウインドウが何度も現れないよう、しばらく待ってからもう一度試します"))
             with unminimized(ui, log):
                 try:
@@ -1976,25 +2063,15 @@ def _run(hold, prompt=None, folder=None, model=None, effort=None, timeout=None, 
                 if not track.get("pressed") and not isinstance(e, UsageError) and screen_locked():
                     raise Locked(T("螢幕鎖定中，還沒送出", "The screen is locked; not sent yet", "画面がロックされています（未送信）")) from e
                 raise
-            finally:
-                try:
-                    kept = restore(ui, old, log)
-                except Busy:
-                    kept = sep().join(str(v) for v in old.values() if v) or None
-                if not kept:
-                    old.clear()
-            return kept
         from .status import note, ticket
         with ticket(st["cwd"]):
-            kept = _when_free(go, queue, log, lock_wait)
+            _when_free(go, queue, log, lock_wait)
         note(st["cwd"])
-        if kept:
-            res["not_restored"] = kept
-        log(T(f"已送出任務 {st['id']}，等 Gemini 回覆", f"Sent job {st['id']}; waiting for Gemini's reply", f"ジョブ {st['id']} を送信しました。Gemini の返信を待っています"))
+        log(T(f"已送出任務 {st['id']}，等 Gemini 回覆", f"Sent job {st['id']}; waiting for Gemini's reply", f"ジョブ {st['id']} を送信しました。Gemini の応答を待っています"))
     elif not st["pending"]:
         if not task:
             if "reply" not in st:
-                raise UsageError(T(f"{st['id']} 已經收回結果了，這一件沒有存回覆", f"{st['id']} was already collected and has no saved reply", f"{st['id']} は受け取り済みで、返信は保存されていません"))
+                raise UsageError(T(f"{st['id']} 已經收回結果了，這一件沒有存回覆", f"{st['id']} was already collected and has no saved reply", f"{st['id']} は受け取り済みで、応答は保存されていません"))
             res.update(reply=st["reply"], model=st.get("model_used"))
             return res, _media_code(st, res)
         here = slots().get(st["slot"], {}).get("job") == st["id"]
@@ -2004,7 +2081,7 @@ def _run(hold, prompt=None, folder=None, model=None, effort=None, timeout=None, 
         st.pop("orphaned", None)
         res.update(reply=st.get("reply"), model=st.get("model_used"))
         if res["reply"] is None:
-            res["note"] = T("這一輪沒有存到回覆，產出的檔案照常放回", "No reply was saved for this round; the files were still copied back", "今回は返信を保存できませんでしたが、作成されたファイルは通常どおり戻しました")
+            res["note"] = T("這一輪沒有存到回覆，產出的檔案照常放回", "No reply was saved for this round; the files were still copied back", "今回は応答を保存できませんでしたが、作成されたファイルは通常どおり戻しました")
         save_job(st)
         return res, _media_code(st, res)
     else:
@@ -2041,6 +2118,8 @@ def _run(hold, prompt=None, folder=None, model=None, effort=None, timeout=None, 
         save_job(st)
     if ok:
         return _check_media(st, res, new)
+    if st.get("failed"):
+        return res, _media_code(st, res)
     res.update(status="needs_input", error=T(f"Gemini 停下來了，多半是在問問題。看 reply 的最後幾行，再用 gemcue -c --job {st['id']} -p \"回答\" 接續", f"Gemini stopped, most likely to ask a question. Read the end of reply, then continue with gemcue -c --job {st['id']} -p \"your answer\"",
                                              f"Gemini が止まりました。質問している可能性が高いです。reply の最後を確認し、gemcue -c --job {st['id']} -p \"回答\" で続けてください"))
     return res, NeedsInput.code
