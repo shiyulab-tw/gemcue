@@ -5,7 +5,9 @@ APP=/Applications/gemcue.app
 user=$(stat -f %Su /dev/console 2>/dev/null) || exit 0
 case "$user" in ""|root|loginwindow|_mbsetupuser) exit 0 ;; esac
 uid=$(id -u "$user" 2>/dev/null) || exit 0
-pgrep -U "$uid" -x gemcue-menu >/dev/null 2>&1 && exit 0
-start() { launchctl asuser "$uid" sudo -u "$user" open "$APP" --args --installed; }
+pkill -U "$uid" -x gemcue-menu >/dev/null 2>&1
+pkill -U "$uid" -f "^$APP/Contents/MacOS/gemcue (_card|doctor --request-access)" >/dev/null 2>&1
+sleep 1
+start() { launchctl asuser "$uid" sudo -u "$user" open -n "$APP" --args --installed; }
 ( start || { sleep 5; start; } ) >/dev/null 2>&1 &
 exit 0

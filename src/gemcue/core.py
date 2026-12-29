@@ -889,8 +889,8 @@ def _init_once(count, log, timeout, renew, idle, done, front=None):
             log(T(f"電腦閒置中，把 Gemini 叫到前面建 {len(todo)} 個對話，約 {len(todo) * 10} 秒", f"Computer is idle. Bringing Gemini to the front to create {len(todo)} chats, about {len(todo) * 10} seconds",
                   f"パソコンの操作が止まっています。Gemini を前面に出して、チャットを {len(todo)} 個作ります（約 {len(todo) * 10} 秒）"))
         else:
-            log(T(f"請點一下 Gemini 的視窗，接下來約 {len(todo) * 10} 秒由工具操作。最多等 {timeout} 秒", f"Click the Gemini window; the tool will then work for about {len(todo) * 10} seconds. Waiting up to {timeout} seconds",
-                  f"Gemini のウインドウをクリックしてください。その後の約 {len(todo) * 10} 秒はツールが操作します。最長 {timeout} 秒待ちます"))
+            log(T(f"請點一下 Gemini 的視窗，接下來約 {len(todo) * 10} 秒由 gemcue 操作。最多等 {timeout} 秒", f"Click the Gemini window. gemcue will then work for about {len(todo) * 10} seconds. Waiting up to {timeout} seconds",
+                  f"Gemini のウインドウをクリックしてください。その後の約 {len(todo) * 10} 秒は gemcue が操作します。最長 {timeout} 秒待ちます"))
         front = {} if front is None else front
         if idle and not front.get("owed"):
             front["was"] = front_bundle()
@@ -902,6 +902,7 @@ def _init_once(count, log, timeout, renew, idle, done, front=None):
                 ui.wait(ui.active, timeout, T("使用者切到 Gemini", "the user to switch to Gemini", "ユーザーによる Gemini への切り替え"))
                 _signed_in(ui, log, timeout)
             _make_slots(ui, todo, _guard(idle, t0) if idle else (lambda: None), log, done, away=bool(idle))
+            _note_choice(ui)
         finally:
             if idle:
                 if _screen_locked():
@@ -911,6 +912,27 @@ def _init_once(count, log, timeout, renew, idle, done, front=None):
                     front.clear()
         log(T("完成", "Done", "完了") if idle else T("可以切回原本的 App 了", "Done. You can switch back to your app", "完了しました。元のアプリに戻って構いません"))
         return slots()
+
+
+def _note_choice(ui):
+    if _had_choice():
+        return
+    try:
+        try:
+            ui.wait(lambda: _selector(ui), 3, T("模型選單", "model menu", "モデルメニュー"))
+        except DeskError:
+            _save("choice.json", {"none": True})
+            return
+        btns, think = _open_menu(ui)
+        labels = [ui.label(b) for b in btns]
+        _close_menu(ui, labels)
+        _save("choice.json", {"none": len(labels) < 2 and not think})
+    except Exception:
+        pass
+
+
+def no_choice():
+    return bool(_load("choice.json", {}).get("none")) and not _had_choice()
 
 
 def _signed_in(ui, log, timeout, patience=1800):

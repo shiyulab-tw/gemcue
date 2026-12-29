@@ -45,7 +45,7 @@ When the installer finishes, gemcue opens by itself, its icon appears in the men
 1. Turn on access: the Device Control and Data Access page in System Settings (Accessibility on earlier macOS versions) opens by itself, with a small permission card next to it. Turn on gemcue in the list and enter an administrator password if asked. The card closes by itself.
 2. Open Gemini: click **Open Gemini** and sign in. If it is not installed, click **Download Gemini** to get it from the official page.
 3. Create the reserved chats: gemcue does this and the card shows its progress. When asked, click the Gemini window; gemcue then works for about 30 seconds. The first time a Google account uses Task mode, Gemini shows a notice from Google. Read it and decide whether to continue.
-4. Apply the suggested settings: click **Use suggested settings**. Then tell your agent to run `gemcue guide`, and it knows what to do.
+4. Apply the suggested settings: click **Use Suggested Settings**. Then tell your agent to run `gemcue guide`, and it knows what to do.
 
 It is fine to stop halfway. Click the menu bar icon and press the main button on the card to carry on from the first unfinished step. Accounts without Task mode can send text only, and the card says so.
 
@@ -54,7 +54,7 @@ It is fine to stop halfway. Click the menu bar icon and press the main button on
 The uv method needs git; on a new Mac, run `xcode-select --install` first to get the Command Line Tools. Then run:
 
 ```bash
-uv tool install git+https://github.com/shiyulab-tw/gemcue@v0.1.6
+uv tool install git+https://github.com/shiyulab-tw/gemcue@v0.1.7
 ```
 
 After installing, run:
@@ -79,7 +79,7 @@ If you are away from the computer, use `gemcue init --when-idle` for step 2: onc
 
 ### Defaults
 
-**Use suggested settings** in the installer version and the `config default` line above set the same values: a regular chat when no folder, media or PDF is attached, the strongest model your account can use and a medium thinking level. A job that names no mode uses this one. The model and thinking level apply only when a job does not name them, has no `--for` and the project sets none. With `--for`, the job type decides; change what a type picks with `gemcue config <type>`, for example `gemcue config code --model strongest --effort high`. To override them for a single job, add `--mode`, `--model` or `--effort`. If nothing settles them, gemcue does not pick for you: it rejects the job and tells the agent to ask you first.
+**Use Suggested Settings** in the installer version and the `config default` line above set the same values: a regular chat when no folder, media or PDF is attached, the strongest model your account can use and a medium thinking level. A job that names no mode uses this one. The model and thinking level apply only when a job does not name them, has no `--for` and the project sets none. With `--for`, the job type decides; change what a type picks with `gemcue config <type>`, for example `gemcue config code --model strongest --effort high`. To override them for a single job, add `--mode`, `--model` or `--effort`. If nothing settles them, gemcue does not pick for you: it rejects the job and tells the agent to ask you first.
 
 ### Reserved chats
 
@@ -151,7 +151,7 @@ Telling your agent to send a job counts as your approval, so you are not prompte
 ## Limits
 
 - Folder, image, audio, video and PDF jobs use the reserved chats `init` created, 3 by default. Each project uses its own and never shares with another. Sending several jobs at once uses several chats, and further jobs wait in line while they are busy. Once every chat belongs to other projects, a new project cannot send until you add one, or run `gemcue release` in a project you no longer use. When a project's folder is deleted, its chats are released automatically. Text-only jobs in Chat mode have no such limit.
-- Your Gemini plan decides which models you can pick. Free accounts cannot pick and Gemini decides, but you still need to set your defaults once: click **Use suggested settings** in the installer version, or run `gemcue config default` with uv. Locked models open an upgrade page when clicked, so the tool only clicks models it knows work. Right after installation, only the currently selected model is known to work, so `--for` does not switch models yet; select the model in Gemini and run `gemcue models` once, or run `gemcue models --unlock "<name>"` with the exact name `gemcue models` shows, and gemcue will switch models by job type from then on.
+- Your Gemini plan decides which models you can pick. Free accounts cannot pick; Gemini decides. The defaults still have to be set once: the installer version saves them during setup, or shows **Use Suggested Settings** if it could not; with uv, run `gemcue config default`. Locked models open an upgrade page when clicked, so the tool only clicks models it knows work. Right after installation, only the currently selected model is known to work, so `--for` does not switch models yet; select the model in Gemini and run `gemcue models` once, or run `gemcue models --unlock "<name>"` with the exact name `gemcue models` shows, and gemcue will switch models by job type from then on.
 - The reserved chats are reused, so earlier work can influence later results. Run `gemcue init --renew` to replace them all. The old chats stay in Gemini's sidebar; delete them if you like.
 - Reply collection borrows the clipboard briefly, then restores it. Clipboard managers may keep Gemini's reply.
 - The tool drives Gemini's window through macOS Accessibility, so a Gemini update may require an update here. Supports Gemini desktop 1.159. `gemcue doctor` tells you whether your version is supported.
@@ -162,7 +162,7 @@ Full rules, exit codes and JSON fields: [guide.en.md](https://github.com/shiyula
 
 Before removing the program, undo what you added:
 
-1. If you used the installer, right-click the menu bar icon and turn off **Open at login**.
+1. If you used the installer, right-click the menu bar icon and turn off **Open at Login**.
 2. Run `gemcue skill --remove`.
 3. In each project where you ran `agents-md`, run `gemcue agents-md --remove`, with the same `--target` if you used one.
 4. If you connected over MCP, remove gemcue from your agent's settings.

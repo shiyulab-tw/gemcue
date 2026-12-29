@@ -2,6 +2,17 @@
 
 All notable changes to gemcue are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.7]
+
+### Fixed
+
+- After every install, including installing the same version again, gemcue opens by itself and checks the permission, Gemini, the reserved chats and the defaults. It stops at the first thing that is missing and continues when you fix it. Before, reinstalling the same version showed nothing, and on a Mac that was set up before, guidance ended after the permission without saying that Gemini was closed.
+- Reinstalling while the permission card was still waiting now starts the new copy. Before, macOS brought the old card to the front and nothing else happened.
+- Accounts without a model choice skip the suggested settings step, because Gemini picks the model for them.
+- Panel buttons are small and light, so the screen above them stays the focus. The permission card no longer has an empty line.
+- The wording of the panel, the permission card and the right-click menu was reviewed in all three languages.
+- macOS shows its own permission prompt, with Deny as the default button, only the first time. The gemcue card explains that closing it with Deny is fine.
+
 ## [0.1.6]
 
 ### Fixed

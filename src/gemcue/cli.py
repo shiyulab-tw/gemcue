@@ -458,11 +458,17 @@ def cmd_init(argv):
 def ask_permission(log, timeout, until_closed=False):
     import subprocess
     import time
-    from . import ax, card
+    from . import ax, card, core
     from .mcp import gemcue_cmd
     host = ax.host_app()
-    ax.ask_trust()
-    env = dict(os.environ)
+    env, asked = dict(os.environ), core._load("asked_access.json", [])
+    if host not in asked:
+        ax.ask_trust()
+        env["GEMCUE_SYSTEM_PROMPT"] = "1"
+        try:
+            core._save("asked_access.json", [*asked, host])
+        except OSError:
+            pass
     if not card.settings_apps():
         env["GEMCUE_OPENED_SETTINGS"] = "1"
     card.open_settings()

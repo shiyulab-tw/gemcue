@@ -2107,6 +2107,10 @@ class ReviewOnly(unittest.TestCase):
 class Permission(unittest.TestCase):
     def test_first_run_opens_settings_and_card(self):
         from gemcue import ax, card
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        p = mock.patch.object(core, "STATE", Path(d.name))
+        p.start(), self.addCleanup(p.stop)
         proc = mock.Mock()
         proc.poll.return_value = None
         with mock.patch.object(ax, "host_app", return_value="/Applications/Claude.app"), \
@@ -2122,6 +2126,19 @@ class Permission(unittest.TestCase):
                 mock.patch.object(card, "open_settings"), mock.patch("subprocess.Popen", return_value=proc):
             cli.ask_permission(lambda m: None, 0)
         proc.terminate.assert_called_once()
+
+    def test_system_prompt_appears_only_the_first_time(self):
+        from gemcue import ax, card
+        seen = []
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(core, "STATE", Path(d) / "s"), mock.patch.object(ax, "host_app", return_value="/Applications/gemcue.app"), \
+                mock.patch.object(ax, "ask_trust") as ask, mock.patch.object(ax, "trusted", return_value=False), mock.patch.object(card, "settings_apps", return_value=[1]), \
+                mock.patch.object(card, "open_settings"), mock.patch("subprocess.Popen", side_effect=lambda *a, **k: seen.append("GEMCUE_SYSTEM_PROMPT" in k["env"]) or mock.Mock()):
+            for _ in range(2):
+                cli.ask_permission(lambda m: None, 0)
+        self.assertEqual((ask.call_count, seen), (1, [True, False]))
+        for on in (True, False):
+            with mock.patch.dict(os.environ, {"GEMCUE_SYSTEM_PROMPT": "1"} if on else {}):
+                self.assertEqual("拒絕" in card.texts("/Applications/gemcue.app", "gemcue")[2], on)
 
     def test_init_checks_gemini_before_asking_permission(self):
         for app, run, kind in ((None, [], NotReady), ("/Applications/Gemini.app", [], NotRunning)):
@@ -3194,7 +3211,9 @@ class RequestAccess(unittest.TestCase):
         from gemcue import card
         proc = mock.Mock()
         proc.poll.side_effect = card_alive
-        with mock.patch.object(ax, "trusted", side_effect=trusted), mock.patch.object(ax, "ask_trust", return_value=False) as asked, \
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        with mock.patch.object(core, "STATE", Path(d.name)), mock.patch.object(ax, "trusted", side_effect=trusted), mock.patch.object(ax, "ask_trust", return_value=False) as asked, \
                 mock.patch.object(ax, "host_app", return_value=host), mock.patch.object(card, "open_settings") as opened, \
                 mock.patch.object(ax, "running", side_effect=AssertionError("不該看 Gemini")), mock.patch.object(core, "UI", side_effect=AssertionError("不該碰畫面")), \
                 mock.patch("subprocess.Popen", return_value=proc) as popen, mock.patch("time.sleep"), \
@@ -3443,12 +3462,36 @@ if __name__ == "__main__":
 class Installer(unittest.TestCase):
     def test_installer_argument_reaches_the_menu(self):
         mac = Path(__file__).parents[1] / "packaging/macos"
-        arg = re.search(r'open "\$APP" --args (\S+?);', (mac / "scripts/postinstall").read_text()).group(1)
+        arg = re.search(r'open -n "\$APP" --args (\S+?);', (mac / "scripts/postinstall").read_text()).group(1)
         launcher = (mac / "launcher.c").read_text()
         self.assertIn(f'argc == 2 && !strcmp(argv[1], "{arg}")', launcher)
         self.assertIn("(argc == 1 || installed) && getppid() == 1", launcher)
         self.assertIn("{menu, installed ? argv[1] : NULL, NULL}", launcher)
         self.assertIn(f'CommandLine.arguments.contains("{arg}")', (mac / "menu/main.swift").read_text())
+
+
+class NothingToChoose(unittest.TestCase):
+    def look(self, menu, had=False):
+        ui = mock.Mock(label=lambda b: b)
+        ui.wait.side_effect = None if menu is not None else DeskError("沒有選單")
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(core, "STATE", Path(d)), mock.patch.object(core, "_had_choice", return_value=had), \
+                mock.patch.object(core, "_open_menu", return_value=menu), mock.patch.object(core, "_close_menu"):
+            core._note_choice(ui)
+            return core.no_choice(), (Path(d) / "choice.json").exists()
+
+    def test_only_auto_or_no_menu_means_nothing_to_choose(self):
+        self.assertEqual(self.look(None), (True, True))
+        self.assertEqual(self.look((["自動"], None)), (True, True))
+        self.assertEqual(self.look((["Helium", "Neon"], None)), (False, True))
+        self.assertEqual(self.look((["自動"], "思考")), (False, True))
+        self.assertEqual(self.look(None, had=True), (False, False))
+
+    def test_unreadable_menu_is_not_recorded(self):
+        with mock.patch.object(core, "_open_menu", side_effect=ValueError):
+            ui = mock.Mock()
+            with tempfile.TemporaryDirectory() as d, mock.patch.object(core, "STATE", Path(d)), mock.patch.object(core, "_had_choice", return_value=False):
+                core._note_choice(ui)
+                self.assertFalse(core.no_choice())
 
 
 class AppIcon(unittest.TestCase):

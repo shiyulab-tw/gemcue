@@ -77,11 +77,13 @@ def texts(app_path, name):
     page = settings_page()
     return (T("gemcue 需要你授權", "gemcue needs your permission", "gemcue に許可が必要です"),
             ("" if name == "gemcue" else T(f"gemcue 在{n}裡執行，", f"gemcue runs inside {name}. ", f"gemcue は {name} の中で動いています。"))
-            + T(f"「{page}」的清單已經打開。找到{n.rstrip()}，打開右邊的開關。完成後這張卡會自動關閉。",
-                f"The {page} list is open. Find {name} and turn on the switch next to it. This card then closes by itself.",
-                f"「{page}」の一覧を開きました。{name} を見つけて、右側のスイッチをオンにしてください。完了すると自動で閉じます。"),
+            + T(f"「{page}」的清單已經打開。找到{n.rstrip()}，打開右邊的開關。完成後這個視窗會自動關閉。",
+                f"The {page} list is open. Find {name} and turn on the switch next to it. This window then closes automatically.",
+                f"「{page}」の一覧を開きました。{name} を見つけて、右側のスイッチをオンにしてください。完了すると、この画面は自動で閉じます。"),
+            (T("系統另外跳出的視窗可以按「拒絕」關掉，不影響授權。", "macOS also shows its own prompt. You can click Deny to close it and still turn on the switch. ",
+               "macOS の確認画面は「拒否」で閉じてもかまいません。スイッチはオンにできます。") if os.environ.get("GEMCUE_SYSTEM_PROMPT") else "") +
             T(f"清單裡沒看到？點下方的「+」，從「{place}」加入「{name}」。",
-              f"Not in the list? Click + below the list, open \"{place}\" and choose \"{name}\".",
+              f"Not listed? Click + below the list, open \"{place}\" and choose \"{name}\".",
               f"一覧にない場合は、下の「+」をクリックし、「{place}」から「{name}」を追加してください。"))
 
 
@@ -124,7 +126,7 @@ def build(app_path, name):
 
     title, body, hint = texts(app_path, name)
     body, hint = fit(body, W - 60, face(NSFont.systemFontOfSize_(13))), fit(hint, W - 40, face(NSFont.systemFontOfSize_(12)))
-    hint_h, body_h = 4 + 15 * max(2, hint.count("\n") + 1), 4 + 16 * max(2, body.count("\n") + 1)
+    hint_h, body_h = 4 + 15 * (hint.count("\n") + 1), 4 + 16 * max(1, body.count("\n") + 1)
     H = 146 + hint_h + body_h
 
     panel = NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(
@@ -169,7 +171,7 @@ def build(app_path, name):
         img.unlockFocus()
         return img
 
-    image(NSImage.alloc().initWithContentsOfFile_(str(ICON)), 18, H - 52, 40)
+    logo = image(NSImage.alloc().initWithContentsOfFile_(str(ICON)), 18, H - 52, 40)
     badge = image(NSWorkspace.sharedWorkspace().iconForFile_(app_path), 43, H - 57, 20)
     badge.setHidden_(name == "gemcue")
 
@@ -184,26 +186,31 @@ def build(app_path, name):
     dot.layer().setCornerRadius_(3.5)
     dot.layer().setBackgroundColor_(rgb("B9AC92").CGColor())
     view.addSubview_(dot)
-    state = label(T("等待授權中…", "Waiting for access…", "許可を待っています…"), 36, 21, 180, 18, 12, "22302A")
+    state = label(T("等待授權中…", "Waiting for permission…", "許可を待っています…"), 36, 21, 180, 18, 12, "22302A")
 
     btn = NSButton.alloc().initWithFrame_(NSMakeRect(W - 176, 15, 156, 30))
     btn.setBordered_(False)
     btn.setWantsLayer_(True)
     btn.layer().setCornerRadius_(8)
-    btn.layer().setBackgroundColor_(rgb("22302A").CGColor())
+    btn.layer().setBackgroundColor_(rgb("E4DAC6").CGColor())
     btn.setAttributedTitle_(NSAttributedString.alloc().initWithString_attributes_(
         T("開啟系統設定", "Open System Settings", "システム設定を開く"),
-        {NSFontAttributeName: face(NSFont.systemFontOfSize_weight_(13, 0.3), True), NSForegroundColorAttributeName: rgb("F4F1EA")}))
+        {NSFontAttributeName: face(NSFont.systemFontOfSize_weight_(13, 0.3), True), NSForegroundColorAttributeName: rgb("22302A")}))
     btn.setHidden_(True)
     view.addSubview_(btn)
 
     def done():
-        put(head, T("權限已開啟", "Access is on", "許可されました"))
-        put(text, T("gemcue 會繼續下一步，2 秒後自動關閉。", "gemcue continues with the next step. This card closes in 2 seconds.", "gemcue は次の手順に進みます。2 秒後に閉じます。"))
+        put(head, T("權限已開啟", "Permission granted", "許可されました"))
+        put(text, T("gemcue 會繼續下一步，這個視窗 2 秒後關閉。", "gemcue continues with the next step. This window closes in 2 seconds.", "gemcue は次の手順に進みます。この画面は 2 秒後に閉じます。"))
         put(state, T("完成", "Done", "完了"))
         dot.layer().setBackgroundColor_(rgb("22302A").CGColor())
         for v in (more, btn, badge):
             v.setHidden_(True)
+        gap, f = hint_h + 6, panel.frame()
+        for v in (logo, head, glass, text):
+            o = v.frame().origin
+            v.setFrameOrigin_((o.x, o.y - gap))
+        panel.setFrame_display_(NSMakeRect(f.origin.x, f.origin.y + gap, f.size.width, f.size.height - gap), True)
 
     return panel, btn, done, state
 
@@ -253,7 +260,7 @@ def main(app_path):
         if quit_:
             app.terminate_(None)
             return
-        put(state, T("系統設定已關閉", "Settings is closed", "システム設定が閉じられました") if closed else T("等待授權中…", "Waiting for access…", "許可を待っています…"))
+        put(state, T("系統設定已關閉", "System Settings was closed", "システム設定が閉じられました") if closed else T("等待授權中…", "Waiting for permission…", "許可を待っています…"))
         btn.setHidden_(bool(win) or not (closed or now - born > 5))
         if win:
             cx, cy = win[0] + win[2] / 2, win[1] + win[3] / 2

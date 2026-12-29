@@ -57,7 +57,15 @@ struct Status: Decodable {
     var last: Last?, not_sent: Missed?, paused_since: Double?
     var ready: Bool?
     var gemini_installed: Bool?, default_set: Bool?, text_only: Bool?
+    var no_choice: Bool?
     var unset: Bool { ready == false && state != "paused" }
+    var todo: Int {
+        if state == "paused" { return 0 }
+        if !accessibility { return 1 }
+        if gemini_installed == false || !gemini_running { return 2 }
+        if ready == false { return 3 }
+        return default_set == false && running.isEmpty && queued.isEmpty ? 4 : 0
+    }
     var able: Bool { accessibility && gemini_running }
     var step: Int {
         if state == "paused" { return 0 }
@@ -172,23 +180,8 @@ final class Osd: NSView {
     }
 }
 
-final class KeyCell: NSButtonCell {
-    var lower: CGFloat = 0
-    override func drawTitle(_ t: NSAttributedString, withFrame f: NSRect, in v: NSView) -> NSRect {
-        super.drawTitle(t, withFrame: f.offsetBy(dx: 0, dy: v.isFlipped ? lower : -lower), in: v)
-    }
-}
-
 final class Key: NSButton {
-    override class var cellClass: AnyClass? { get { KeyCell.self } set {} }
-    var drop: NSLayoutConstraint? { didSet { lower(2.25) } }
-    private func lower(_ y: CGFloat) { (cell as? KeyCell)?.lower = y; needsDisplay = true }
-    override func mouseDown(with e: NSEvent) { press(true); super.mouseDown(with: e); press(false) }
-    func press(_ on: Bool) {
-        guard let drop else { layer?.opacity = on ? 0.55 : 1; return }
-        drop.constant = on ? 4 : 0; lower(on ? 0 : 2.25); layer?.backgroundColor = rgb(on ? 0x18231E : 0x22302A).cgColor
-        superview?.layoutSubtreeIfNeeded(); superview?.displayIfNeeded()
-    }
+    override func mouseDown(with e: NSEvent) { layer?.opacity = 0.55; super.mouseDown(with: e); layer?.opacity = 1 }
 }
 
 final class Card: NSViewController {
@@ -236,28 +229,18 @@ final class Card: NSViewController {
         let b = Key(title: "", target: self, action: #selector(tap(_:)))
         b.identifier = NSUserInterfaceItemIdentifier(id); b.isBordered = false; b.setAccessibilityLabel(title)
         let label = NSMutableAttributedString()
-        if let symbol, let i = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 11, weight: .bold).applying(.init(paletteColors: [rgb(primary ? paper : ink)]))) {
+        if let symbol, let i = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 11, weight: .bold).applying(.init(paletteColors: [rgb(ink)]))) {
             let a = NSTextAttachment(); a.image = i; a.bounds = NSRect(x: 0, y: ((primary ? 9.2 : 8.4) - i.size.height) / 2, width: i.size.width, height: i.size.height)
             label.append(NSAttributedString(attachment: a)); label.append(NSAttributedString(string: "  "))
         }
         label.append(NSAttributedString(string: title))
-        label.addAttributes([.font: face(.systemFont(ofSize: primary ? 13 : 12, weight: .semibold)), .foregroundColor: rgb(primary ? paper : ink)], range: NSRange(location: 0, length: label.length))
+        label.addAttributes([.font: face(.systemFont(ofSize: 12, weight: .semibold)), .foregroundColor: rgb(ink)], range: NSRange(location: 0, length: label.length))
         b.attributedTitle = label
-        b.wantsLayer = true; b.layer?.cornerRadius = primary ? 8 : 6; b.layer?.backgroundColor = rgb(primary ? ink : 0xEAE6DC).cgColor
-        b.heightAnchor.constraint(equalToConstant: primary ? 36 : 24).isActive = true
-        b.widthAnchor.constraint(equalToConstant: primary ? W - 32 : ceil(label.size().width) + 20).isActive = true
+        b.wantsLayer = true; b.layer?.cornerRadius = 6; b.layer?.backgroundColor = rgb(0xEAE6DC).cgColor
+        if primary { b.layer?.borderWidth = 1; b.layer?.borderColor = rgb(0xC9BFA9).cgColor }
+        b.heightAnchor.constraint(equalToConstant: primary ? 28 : 24).isActive = true
+        b.widthAnchor.constraint(equalToConstant: ceil(label.size().width) + (primary ? 28 : 20)).isActive = true
         return b
-    }
-
-    private func bigKey(_ title: String, _ id: String, _ symbol: String?) -> NSView {
-        let b = button(title, id, symbol: symbol, primary: true), box = NSView(), edge = NSView()
-        edge.wantsLayer = true; edge.layer?.cornerRadius = 8; edge.layer?.backgroundColor = rgb(0x0F1714).cgColor
-        for v in [edge, b] { v.translatesAutoresizingMaskIntoConstraints = false; box.addSubview(v) }
-        let drop = b.topAnchor.constraint(equalTo: box.topAnchor); b.drop = drop
-        NSLayoutConstraint.activate([drop, b.leadingAnchor.constraint(equalTo: box.leadingAnchor), box.widthAnchor.constraint(equalToConstant: W - 32), box.heightAnchor.constraint(equalToConstant: 40),
-                                     edge.topAnchor.constraint(equalTo: box.topAnchor, constant: 4), edge.heightAnchor.constraint(equalToConstant: 36),
-                                     edge.leadingAnchor.constraint(equalTo: box.leadingAnchor), edge.trailingAnchor.constraint(equalTo: box.trailingAnchor)])
-        return box
     }
 
     private func row(_ l: NSView, _ r: NSView? = nil, width: CGFloat = W - 32) -> NSView {
@@ -285,14 +268,14 @@ final class Card: NSViewController {
             return t
         }
         if s.state == "attention" {
-            head("!", amber, s.accessibility ? T("Gemini 未開啟", "Gemini is not open", "Gemini が起動していません") : T("權限未開啟", "Permission is off", "許可がオフです"), amber)
+            head("!", amber, s.accessibility ? T("Gemini 未開啟", "Gemini is not open", "Gemini が起動していません") : T("權限未開啟", "Permission not granted", "許可されていません"), amber)
         } else {
             let busy = T("\(s.running.count) 件進行中", "\(s.running.count) in progress", "\(s.running.count) 件実行中") + (s.queued.isEmpty ? "" : T("，\(s.queued.count) 件排隊", ", \(s.queued.count) queued", "、\(s.queued.count) 件待ち"))
             head(">", lead, s.running.isEmpty && s.queued.isEmpty ? T("沒有工作", "No jobs", "作業なし") : busy, main)
         }
         for (j, waiting) in (s.running.map { ($0, false) } + s.queued.map { ($0, true) }).prefix(3) { detail(j.project, waiting ? T("排隊中", "queued", "順番待ち") : j.since.map(took) ?? "") }
         if let m = s.not_sent {
-            let why = ["gemini_not_running": T("Gemini 未開啟", "Gemini closed", "Gemini 未起動"), "no_spare_chat": T("對話不夠用", "no idle chat", "空きチャットなし"), "locked": T("螢幕鎖定", "locked", "画面ロック中")][m.reason ?? ""] ?? T("看 agent 對話", "see agent", "エージェントを確認")
+            let why = ["gemini_not_running": T("Gemini 未開啟", "Gemini closed", "Gemini 未起動"), "no_spare_chat": T("對話不夠用", "no chats left", "空きチャットなし"), "locked": T("螢幕鎖定", "locked", "画面ロック中")][m.reason ?? ""] ?? T("看 agent 對話", "check agent", "エージェントを確認")
             detail(T("\(ago(m.at))有一件沒送出", "Not sent · \(ago(m.at))", "未送信・\(ago(m.at))"), s.state == "attention" ? "" : why)
         } else if let l = s.last, s.running.isEmpty, s.queued.isEmpty { detail(T("最近完成", "Last finished", "前回の完了"), l.at.map(ago) ?? "") }
         if off {
@@ -303,37 +286,38 @@ final class Card: NSViewController {
     }
 
     private func words(_ s: Status, _ g: Setup) -> (String, String) {
-        if let e = g.error { return (T("這一步沒有完成", "That did not work", "うまくいきませんでした"), e) }
+        if let e = g.error { return (T("這一步沒有完成", "This step did not finish", "うまくいきませんでした"), e) }
         switch g.step {
         case 1: return (T("需要你授權", "Permission needed", "許可が必要です"),
                         g.busy ? T("在打開的清單找到 gemcue，打開右邊的開關。清單裡沒有的話，按清單下方的「+」，\n從「應用程式」加入。",
-                                   "Find gemcue in the list and turn on its switch. Not listed? Click + below the list and add it from Applications.", "開いた一覧で gemcue を見つけ、右側のスイッチをオンにしてください。一覧にない場合は、下の「+」をクリックし、「アプリケーション」から追加してください。")
+                                   "Find gemcue in the list and turn on the switch next to it. Not listed? Click + below the list and add it from Applications.", "開いた一覧で gemcue を見つけ、右側のスイッチをオンにしてください。一覧にない場合は、下の「+」をクリックし、「アプリケーション」から追加してください。")
                                : T("gemcue 要靠這項權限操作 Gemini。按下按鈕會打開系統設定的清單。",
-                                   "gemcue needs this to operate Gemini. The button opens the list in System Settings.", "gemcue が Gemini を操作するために必要です。ボタンを押すと、システム設定の一覧が開きます。"))
+                                   "gemcue needs this permission to control Gemini. Click below to open System Settings.", "gemcue が Gemini を操作するために必要です。ボタンをクリックすると、システム設定の一覧が開きます。"))
         case 2: return s.gemini_installed == false
-            ? (T("尚未安裝 Gemini", "Gemini is not installed", "Gemini が見つかりません"), T("下載並安裝 Gemini 桌面版，開啟後登入，\n接著自動繼續。", "Download and install Gemini Desktop, then open it and sign in. Setup continues by itself.", "Gemini デスクトップアプリをインストールし、開いてログインしてください。自動で続きます。"))
-            : (T("Gemini 未開啟", "Gemini is not open", "Gemini が起動していません"), T("開啟 Gemini 並登入，登入後會自動繼續。", "Open Gemini and sign in. Setup then continues by itself.", "Gemini を開いてログインしてください。ログインすると自動で続きます。"))
+            ? (T("尚未安裝 Gemini", "Gemini is not installed", "Gemini がインストールされていません"), T("下載並安裝 Gemini 桌面版，開啟後登入，\n接著自動繼續。", "Download and install Gemini Desktop, then open it and sign in. Setup continues automatically.", "Gemini デスクトップアプリをインストールし、開いてログインしてください。自動で次に進みます。"))
+            : (T("Gemini 未開啟", "Gemini is not open", "Gemini が起動していません"), T("開啟 Gemini 並登入，登入後會自動繼續。", "Open Gemini and sign in. Setup continues automatically.", "Gemini を開いてログインしてください。\nログインすると自動で次に進みます。"))
         case 3: return g.busy
             ? (T("正在建立對話", "Creating chats", "チャットを作成中"), g.progress.map { $0.count > 110 ? $0.prefix(110) + "…" : $0 } ?? T("準備中…", "Getting ready…", "準備中…"))
             : (T("還沒有專用對話", "No reserved chats yet", "専用チャットがありません"), T("gemcue 會在 Gemini 建立幾個專用對話。\n按下按鈕後，請點一下 Gemini 的視窗，\n約 30 秒完成。",
                                                            "gemcue creates its own chats in Gemini. After you start, click the Gemini window. It takes about 30 seconds.", "Gemini に専用のチャットを作ります。\nボタンを押し、Gemini のウインドウを\nクリックしてください（約 30 秒）。"))
         default: return (g.busy ? T("正在儲存", "Saving", "保存中") : T("還沒有預設值", "No defaults yet", "既定の設定がありません"),
-                         T("建議設定：一般對話、最強模型、中等思考。agent 沒有指定時照這組。", "Suggested: Chat mode, strongest model, medium thinking. Used when an agent does not choose.", "おすすめ：チャットモード、最も高性能なモデル、思考レベルは中。エージェントが指定しないときに使います。"))
+                         s.no_choice == true ? T("這個帳號由 Gemini 自動選模型，不用挑。", "Gemini picks the model for this account, so there is nothing to choose.", "このアカウントでは Gemini がモデルを自動で選びます。選ぶ必要はありません。") :
+                         T("建議設定：一般對話、最強模型、中等思考。agent 沒有指定時用這組。", "Suggested: Chat mode, strongest model, medium thinking. Used when an agent does not specify.", "おすすめ：チャットモード、最も高性能なモデル、思考レベルは中。エージェントが指定しないときに使われます。"))
         }
     }
 
     private func action(_ s: Status, _ g: Setup) -> ((String, String, String?), String) {
-        if g.error != nil { return ((T("再試一次", "Try again", "もう一度試す"), "retry", "arrow.clockwise"), T("處理好上面的問題再按。", "Fix the problem above first.", "上の問題を解決してから押してください。")) }
-        let go = (g.started || g.step > 1 ? T("繼續設定", "Continue setup", "設定を続ける") : T("開始設定", "Start setup", "設定を始める"), "setup", "play.fill" as String?)
+        if g.error != nil { return ((T("再試一次", "Try Again", "もう一度試す"), "retry", "arrow.clockwise"), T("處理好上面的問題再按。", "Fix the problem above first.", "上の問題を解決してから押してください。")) }
+        let go = (g.started || g.step > 1 ? T("繼續設定", "Continue Setup", "設定を続ける") : T("開始設定", "Start Setup", "設定を始める"), "setup", "play.fill" as String?)
         let wait = (T("設定中…", "Setting up…", "設定中…"), "wait", nil as String?)
         switch g.step {
-        case 1: return g.busy ? ((T("再打開設定頁面", "Open the list again", "システム設定をもう一度開く"), "page", nil), T("開關打開後自動接下一步。", "Setup continues once the switch is on.", "スイッチをオンにすると自動で次に進みます。"))
+        case 1: return g.busy ? ((T("再打開系統設定", "Reopen System Settings", "システム設定をもう一度開く"), "page", nil), T("開關打開後自動接下一步。", "Setup continues once the switch is on.", "スイッチをオンにすると自動で次に進みます。"))
                               : (go, T("做完會自動接下一步。", "Each step leads to the next.", "終わると自動で次に進みます。"))
         case 2: return (s.gemini_installed == false ? (T("下載 Gemini", "Download Gemini", "Gemini をダウンロード"), "download", "arrow.down") : (T("開啟 Gemini", "Open Gemini", "Gemini を開く"), "gemini", nil),
                         T("做完會自動接下一步。", "Each step leads to the next.", "終わると自動で次に進みます。"))
         case 3: return g.busy ? (wait, T("請點一下 Gemini 的視窗，約 30 秒由工具操作。", "Click the Gemini window. The tool then works for about 30 seconds.", "Gemini のウインドウをクリックしてください。約 30 秒はツールが操作します。"))
                               : (go, T("這段時間先不要打字。", "Do not type while it works.", "その間は入力しないでください。"))
-        default: return (g.busy ? wait : (T("使用建議設定", "Use suggested settings", "おすすめの設定を使う"), "defaults", "checkmark"), T("按了才會套用。", "Nothing changes until you click.", "押すまで変更されません。"))
+        default: return (g.busy ? wait : s.no_choice == true ? (T("完成設定", "Finish Setup", "設定を完了"), "defaults", "checkmark") : (T("使用建議設定", "Use Suggested Settings", "おすすめの設定を使う"), "defaults", "checkmark"), T("按了才會套用。", "Nothing changes until you click.", "押すまで変更されません。"))
         }
     }
 
@@ -351,22 +335,24 @@ final class Card: NSViewController {
         let title = NSStackView(views: [icon, text("gemcue", 17, ink, .monospacedSystemFont(ofSize: 17, weight: .bold))]); title.spacing = 8
         stack.addArrangedSubview(row(title, bold(name, 13)))
         stack.addArrangedSubview(screen(s, setup))
-        let off = s.state == "paused"
+        let off = s.state == "paused"; var main: NSView?, small: NSView?
         if let g = setup {
-            let m = action(s, g).0; stack.addArrangedSubview(bigKey(m.0, m.1, m.2))
+            let m = action(s, g).0; main = button(m.0, m.1, symbol: m.2, primary: true)
         } else if s.state == "attention" {
             let m: (String, String, String?) = !s.accessibility ? (T("開啟系統設定", "Open System Settings", "システム設定を開く"), "settings", nil)
                 : s.gemini_installed == false ? (T("下載 Gemini", "Download Gemini", "Gemini をダウンロード"), "download", "arrow.down") : (T("開啟 Gemini", "Open Gemini", "Gemini を開く"), "gemini", nil)
-            stack.addArrangedSubview(bigKey(m.0, m.1, m.2))
+            main = button(m.0, m.1, symbol: m.2, primary: true)
         }
         if let note = note ?? (setup == nil && !off && s.text_only == true ? T("這個帳號只能送純文字，不能送資料夾與圖片。", "This account can send plain text only, not folders or images.", "このアカウントで送れるのはテキストだけです。フォルダと画像は送れません。") : nil) {
             stack.addArrangedSubview(para(note, soft, .systemFont(ofSize: 11.5), width: W - 32, lines: 3))
         }
         if slow {
-            stack.addArrangedSubview(row(button(off ? T("正在暫停…", "Pausing…", "一時停止しています…") : T("正在恢復…", "Resuming…", "再開しています…"), "wait")))
+            small = button(off ? T("正在暫停…", "Pausing…", "一時停止の処理中…") : T("正在恢復…", "Resuming…", "再開しています…"), "wait")
         } else if s.able, setup == nil || !s.unset && !off {
-            stack.addArrangedSubview(row(off ? button(T("恢復送件", "Resume", "送信を再開"), "resume", symbol: "play.fill") : button(T("暫停送件", "Pause", "送信を一時停止"), "pause", symbol: "pause.fill")))
+            small = off ? button(T("恢復送件", "Resume", "送信を再開"), "resume", symbol: "play.fill") : button(T("暫停送件", "Pause", "送信を一時停止"), "pause", symbol: "pause.fill")
         }
+        let keys = [main, small].compactMap { $0 }
+        if !keys.isEmpty { let g = NSStackView(views: keys); g.spacing = 8; g.alignment = .centerY; stack.addArrangedSubview(row(g)) }
         view.layoutSubtreeIfNeeded()
         inner = NSSize(width: W, height: stack.fittingSize.height); wrap()
     }
@@ -401,7 +387,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func popoverDidClose(_ n: Notification) {
         seat?.orderOut(nil)
         if finished { finished = false; draw() }
-        if now.step == 0, failed != nil { failed = nil; draw() }
+        if step == 0, failed != nil { failed = nil; draw() }
     }
 
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { if !pop.isShown { toggle() }; return false }
@@ -454,34 +440,39 @@ final class Menu: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if !loaded {
             loaded = true
             let installed = CommandLine.arguments.contains("--installed"), new = UserDefaults.standard.string(forKey: "seen") != appVersion
-            if now.unset, installed || !UserDefaults.standard.bool(forKey: "guided") { guiding = true }
-            else if !now.unset, installed || new, now.state != "paused" {
-                if !now.accessibility { guiding = true; last = 1; grant() }
-                else if installed || now.state == "attention" { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.reveal() } }
-            }
+            let first = !UserDefaults.standard.bool(forKey: "guided")
             UserDefaults.standard.set(true, forKey: "guided"); UserDefaults.standard.set(appVersion, forKey: "seen")
+            if now.state == "paused" ? installed : installed || now.unset && first || new && !now.unset && !now.able {
+                guiding = now.state != "paused"; last = -1
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                    guard let self else { return }
+                    if self.guiding { self.advance() } else { self.last = 0; self.reveal() }
+                }
+                return
+            }
         }
         if busy != 0 { return }
-        let step = now.step
+        let step = self.step
         if let f = failed, step != 0, step < f.step { failed = nil }
         if !guiding || failed != nil || now.state == "paused" || step == last { return }
         let was = last; last = step
         switch step {
         case 1: grant()
         case 3: setUpChats(after: was == 2 ? 5 : 0); reveal()
+        case 4 where now.no_choice == true: useDefaults()
         case 2, 4: reveal()
         default:
-            if was > 0, now.ready == true, now.default_set != false {
-                guiding = false; finished = now.accessibility && now.gemini_running
-                if now.accessibility { reveal() }
-            }
+            if now.default_set == false { last = was; return }
+            guiding = false; finished = true; reveal()
         }
     }
+
+    var step: Int { guiding ? now.todo : now.step }
 
     var setup: Setup? {
         if busy != 0 { return Setup(step: busy, busy: true, started: true, progress: progress) }
         if let f = failed { return Setup(step: f.step, started: true, error: f.why) }
-        return now.step == 0 ? nil : Setup(step: now.step, started: guiding || last > 0)
+        return step == 0 ? nil : Setup(step: step, started: guiding || last > 0)
     }
 
     func reveal() {
@@ -513,7 +504,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         running = gemcueLines(["doctor", "--request-access", "--guide", "--json"], line: { _ in }) { [weak self] code, _ in
             guard let self else { return }
             if code != 0 && code != 3 && !self.now.accessibility {
-                self.busy = 0; self.failed = (1, T("沒有打開權限設定。", "Could not open the permission settings.", "許可の設定を開けませんでした。")); self.draw(); self.refresh()
+                self.busy = 0; self.failed = (1, T("無法打開權限設定。", "Could not open the permission settings.", "許可の設定を開けませんでした。")); self.draw(); self.refresh()
             } else { self.settle() }
         }
         draw()
@@ -541,7 +532,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func finish(_ step: Int, _ ok: Bool, _ data: Data) {
         if ok { settle(); return }
         let why = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["error"] as? String
-        busy = 0; failed = (step, why.map(firstSentence) ?? T("指令沒有跑完。", "The command did not finish.", "コマンドが完了しませんでした。"))
+        busy = 0; failed = (step, why.map(firstSentence) ?? T("指令沒有完成。", "The command did not finish.", "コマンドが完了しませんでした。"))
         draw(); reveal(); refresh()
     }
 
@@ -567,7 +558,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         blink?.invalidate(); blink = nil; lit = true
         let creating = busy == 3
         item.button?.image = glyph(creating ? "working" : now.unset ? "attention" : now.state)
-        item.button?.toolTip = creating ? T("gemcue 設定中", "gemcue is setting up", "gemcue を設定中") : now.unset ? T("gemcue 尚未設定", "gemcue is not set up yet", "gemcue は未設定です") : ["paused": T("gemcue 已暫停", "gemcue is paused", "gemcue は一時停止中です"), "attention": T("gemcue 需要處理", "gemcue needs attention", "gemcue の確認が必要です"), "working": T("gemcue 工作中", "gemcue is working", "gemcue は作業中です")][now.state] ?? "gemcue"
+        item.button?.toolTip = creating ? T("gemcue 設定中", "Setting up gemcue", "gemcue を設定中です") : now.unset ? T("gemcue 尚未設定", "gemcue is not set up yet", "gemcue は未設定です") : ["paused": T("gemcue 已暫停", "gemcue is paused", "gemcue は一時停止中です"), "attention": T("gemcue 需要你處理", "gemcue needs attention", "gemcue の確認が必要です"), "working": T("gemcue 工作中", "gemcue is working", "gemcue は作業中です")][now.state] ?? "gemcue"
         if creating || (now.state == "working" && !now.unset) {
             blink = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { [weak self] _ in
                 guard let self else { return }
@@ -575,9 +566,10 @@ final class Menu: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
         }
         keepLooking()
-        let done = finished && setup == nil ? (now.text_only == true ? T("只能送純文字。叫你的 agent 執行 gemcue guide 就會用。", "Plain text only. Tell your agent to run gemcue guide.", "送れるのはテキストだけです。エージェントに\n「gemcue guide」の実行を頼むと使えます。")
-                                                                  : T("設定完成。叫你的 agent 執行 gemcue guide 就會用。", "All set. Tell your agent to run gemcue guide.", "設定が完了しました。エージェントに\n「gemcue guide」の実行を頼むと使えます。")) : nil
-        let hidden = squeezed && setup == nil ? T("選單列放不下 gemcue 的圖示。之後要看這張小卡，請打開「應用程式」裡的 gemcue。", "The menu bar has no room for the gemcue icon. To see this panel again, open gemcue from Applications.",
+        let done = finished && setup == nil ? (now.text_only == true ? T("只能送純文字。請你的 agent 執行「gemcue guide」，就能開始用。", "Plain text only. Ask your agent to run \"gemcue guide\" to get started.", "送れるのはテキストだけです。エージェントに\n「gemcue guide」を実行してもらうと使えます。")
+                                                                  : now.no_choice == true ? T("設定完成，模型由 Gemini 自動選。請你的 agent 執行「gemcue guide」，就能開始用。", "All set. Gemini picks the model. Ask your agent to run \"gemcue guide\" to get started.", "設定が完了しました。モデルは Gemini が自動で選びます。エージェントに\n「gemcue guide」を実行してもらうと使えます。")
+                                                                  : T("設定完成。請你的 agent 執行「gemcue guide」，就能開始用。", "All set. Ask your agent to run \"gemcue guide\" to get started.", "設定が完了しました。エージェントに\n「gemcue guide」を実行してもらうと使えます。")) : nil
+        let hidden = squeezed && setup == nil ? T("選單列放不下 gemcue 的圖示。之後要看這個畫面，請打開「應用程式」裡的 gemcue。", "The menu bar has no room for the gemcue icon. To see this panel again, open gemcue from Applications.",
                                                   "メニューバーに gemcue のアイコンを表示する空きがありません。この画面をもう一度見るには、「アプリケーション」の gemcue を開いてください。") : nil
         card.show(now, note: note ?? done ?? hidden, slow: slow, setup: setup)
         if pop.isShown { pop.contentSize = card.preferredContentSize }
@@ -589,17 +581,17 @@ final class Menu: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
     private func optionsMenu() -> NSMenu {
         let m = NSMenu()
-        let login = m.addItem(withTitle: T("登入時自動開啟", "Open at login", "ログイン時に開く"), action: #selector(flipLogin), keyEquivalent: ""); login.target = self
+        let login = m.addItem(withTitle: T("登入時自動開啟", "Open at Login", "ログイン時に開く"), action: #selector(flipLogin), keyEquivalent: ""); login.target = self
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
-        let limit = m.addItem(withTitle: T("模型額度用完時", "When a model reaches its limit", "モデルが上限に達したとき"), action: nil, keyEquivalent: ""), ways = NSMenu()
-        for (id, name) in [("next", T("改用下一個模型，並告訴我", "Use the next model and tell me", "次のモデルを使い、知らせる")), ("ask", T("先不送，由 agent 問我", "Hold the job and have my agent ask me", "送信せず、エージェントが確認する"))] {
+        let limit = m.addItem(withTitle: T("模型額度用完時", "When a Model Reaches Its Limit", "モデルが上限に達したとき"), action: nil, keyEquivalent: ""), ways = NSMenu()
+        for (id, name) in [("next", T("改用下一個模型，並告訴我", "Use the Next Model and Tell Me", "次のモデルに切り替えて通知する")), ("ask", T("先不送，由 agent 問我", "Hold the Job and Have My Agent Ask Me", "送信を保留し、エージェントから確認を受ける"))] {
             let i = ways.addItem(withTitle: name, action: #selector(flipLimit), keyEquivalent: "")
             i.target = self; i.representedObject = id; i.state = (id == "ask") == (saved("limit") == "ask") ? .on : .off
         }
         limit.submenu = ways
         let tongue = m.addItem(withTitle: T("語言", "Language", "言語"), action: nil, keyEquivalent: ""), sub = NSMenu()
         tongue.image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
-        for (id, name) in [("auto", T("跟隨系統", "Follow System", "システム設定に従う")), ("zh", "繁體中文"), ("en", "English"), ("ja", "日本語")] {
+        for (id, name) in [("auto", T("依照系統設定", "System Default", "システム設定に従う")), ("zh", "繁體中文"), ("en", "English"), ("ja", "日本語")] {
             let i = sub.addItem(withTitle: name, action: #selector(flipLang), keyEquivalent: "")
             i.target = self; i.representedObject = id; i.state = id == (savedLang() ?? "auto") ? .on : .off
         }
@@ -633,9 +625,9 @@ final class Menu: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             a.addButton(withTitle: T("好", "OK", "OK"))
             return a
         }
-        a.messageText = newer == true ? T("有新版本 \(latest!)", "Version \(latest!) is available", "新しいバージョン \(latest!) があります") : T("查不到最新版本", "Could not check for updates", "最新バージョンを確認できませんでした")
-        a.informativeText = newer == true ? T("目前是 \(appVersion)。\n下載安裝檔並打開就會更新。", "You have version \(appVersion). Download the installer and open it to update.", "現在のバージョンは \(appVersion) です。\nインストーラを開くと更新されます。")
-                                          : T("請確認網路連線，或到下載頁查看。", "Check your internet connection, or look on the download page.", "インターネット接続を確認するか、ダウンロードページをご覧ください。")
+        a.messageText = newer == true ? T("有新版本 \(latest!)", "Version \(latest!) is available", "新しいバージョン \(latest!) があります") : T("無法檢查更新", "Could not check for updates", "最新バージョンを確認できませんでした")
+        a.informativeText = newer == true ? T("目前是 \(appVersion)。\n下載安裝檔並打開就會更新。", "You have version \(appVersion). Download the installer and open it to update.", "現在のバージョンは \(appVersion) です。\nインストーラをダウンロードして開くと更新されます。")
+                                          : T("請確認網路連線，或到下載頁查看。", "Check your internet connection or visit the download page.", "インターネット接続を確認するか、ダウンロードページをご覧ください。")
         a.addButton(withTitle: T("前往下載頁", "Open Download Page", "ダウンロードページを開く"))
         a.addButton(withTitle: T("稍後", "Later", "後で"))
         return a
@@ -671,7 +663,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             guard let self, mine == self.turn else { return }
             self.switching = false; self.slow = false
             let done = ((try? JSONSerialization.jsonObject(with: d)) as? [String: Any])?["paused"] as? Bool == (id == "pause")
-            if !done { self.now = was; self.note = T("沒有切換成功，請再按一次。", "That did not work. Please try again.", "切り替えられませんでした。もう一度押してください。") }
+            if !done { self.now = was; self.note = T("沒有切換成功，請再試一次。", "Could not switch. Please try again.", "切り替えられませんでした。もう一度お試しください。") }
             self.draw()
             self.refresh()
         }
@@ -682,21 +674,21 @@ final class Menu: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         case "pause", "resume": flip(id)
         case "wait": break
         case "setup", "retry":
-            let step = failed?.step ?? now.step
+            let step = failed?.step ?? self.step
             guiding = true; failed = nil; last = step
             if step == 1 { pop.performClose(nil); grant() } else if step == 3 { setUpChats() } else if step == 4 { useDefaults() } else { draw() }
         case "defaults": useDefaults()
         case "settings":
             pop.performClose(nil); grant()
         case "page": NSWorkspace.shared.open(settingsPage); pop.performClose(nil)
-        case "download": guiding = true; last = now.step; NSWorkspace.shared.open(geminiPage); pop.performClose(nil)
+        case "download": guiding = true; last = step; NSWorkspace.shared.open(geminiPage); pop.performClose(nil)
         case "gemini":
-            guiding = true; last = now.step
+            guiding = true; last = step
             if let u = NSWorkspace.shared.urlForApplication(withBundleIdentifier: gemini) { NSWorkspace.shared.openApplication(at: u, configuration: .init()) }
             pop.performClose(nil)
         case "login":
             let me = SMAppService.mainApp; note = nil
-            do { if me.status == .enabled { try me.unregister() } else { try me.register() } } catch { note = T("沒有設定成功，請到系統設定的「登入項目」開啟。", "Could not change it. Use Login Items in System Settings.", "設定できませんでした。システム設定の「ログイン項目」で許可してください。") }
+            do { if me.status == .enabled { try me.unregister() } else { try me.register() } } catch { note = T("沒有設定成功，請到系統設定的「登入項目」開啟。", "Could not change this setting. Turn it on under Login Items in System Settings.", "設定できませんでした。システム設定の「ログイン項目」で設定してください。") }
             if me.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
             draw()
         default: NSApp.terminate(nil)
@@ -723,8 +715,8 @@ final class Menu: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             ("step3-long", chats, Setup(step: 3, busy: true, progress: String(repeating: T("很長的進度訊息，", "a very long progress message, ", "とても長い進行状況のメッセージ、"), count: 20)), nil),
             ("step3-failed", chats, Setup(step: 3, error: firstSentence(T("找不到「新對話」按鈕。側欄收起來的話請展開", "Cannot find the New chat button. Expand the sidebar if it is collapsed", "「新しいチャット」ボタンが見つかりません。サイドバーを閉じている場合は開いてください"))), nil),
             ("step4", last, Setup(step: 4), nil), ("step4-running", last, Setup(step: 4, busy: true), nil),
-            ("done", Status(ready: true, default_set: true), nil, T("設定完成。叫你的 agent 執行 gemcue guide 就會用。", "All set. Tell your agent to run gemcue guide.", "設定が完了しました。エージェントに\n「gemcue guide」の実行を頼むと使えます。")),
-            ("done-textonly", Status(ready: true, default_set: true, text_only: true), nil, T("只能送純文字。叫你的 agent 執行 gemcue guide 就會用。", "Plain text only. Tell your agent to run gemcue guide.", "送れるのはテキストだけです。エージェントに\n「gemcue guide」の実行を頼むと使えます。"))]
+            ("done", Status(ready: true, default_set: true), nil, T("設定完成。請你的 agent 執行「gemcue guide」，就能開始用。", "All set. Ask your agent to run \"gemcue guide\" to get started.", "設定が完了しました。エージェントに\n「gemcue guide」を実行してもらうと使えます。")),
+            ("done-textonly", Status(ready: true, default_set: true, text_only: true), nil, T("只能送純文字。請你的 agent 執行「gemcue guide」，就能開始用。", "Plain text only. Ask your agent to run \"gemcue guide\" to get started.", "送れるのはテキストだけです。エージェントに\n「gemcue guide」を実行してもらうと使えます。"))]
         setups += cases.map { ($0.0, $0.1, nil, nil) }
         for (n, s, g, note) in setups {
             card.show(s, note: note, setup: g)

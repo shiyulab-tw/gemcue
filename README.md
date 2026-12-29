@@ -54,7 +54,7 @@ Gemini 的視窗被其他視窗蓋住、縮到最小或隱藏時都能使用。G
 使用 uv 時需要 git，全新的 Mac 請先執行 `xcode-select --install` 安裝 Command Line Tools。接著執行：
 
 ```bash
-uv tool install git+https://github.com/shiyulab-tw/gemcue@v0.1.6
+uv tool install git+https://github.com/shiyulab-tw/gemcue@v0.1.7
 ```
 
 安裝後執行：
@@ -151,7 +151,7 @@ gemcue fetch 件號
 ## 限制
 
 - 資料夾、圖片、影音與 PDF 的工作要用 `init` 建的專用對話，預設 3 個。每個專案用自己的，不跟別的專案共用；同時送好幾件就會用到好幾個，都在忙時排隊。全部分給別的專案後，新的專案會送不出去，要先多建一個，或在不再用的專案裡執行 `gemcue release` 讓出來。專案的資料夾刪掉後，它的對話會自動讓出。對話模式的純文字工作不受這個限制。
-- 可以選用的模型由你的 Gemini 方案決定。免費帳號無法選擇，由 Gemini 自動決定，但仍需要設一次預設值：安裝檔版按「使用建議設定」，uv 版執行 `gemcue config default`。點選鎖定的模型會開啟升級網頁，所以工具只選擇已確認可用的模型。剛安裝時，只有目前選用的模型視為已確認，`--for` 還不會切換模型；在 Gemini 中選好那個模型後執行一次 `gemcue models`，或執行 `gemcue models --unlock "名稱"`，名稱要與 `gemcue models` 列出的完全相同，之後就會依工作類型切換。
+- 可以選用的模型由你的 Gemini 方案決定。免費帳號無法選擇，由 Gemini 自動決定。預設值仍要設一次：安裝檔版設定時會自動存好，沒有的話按「使用建議設定」；uv 版執行 `gemcue config default`。點選鎖定的模型會開啟升級網頁，所以工具只選擇已確認可用的模型。剛安裝時，只有目前選用的模型視為已確認，`--for` 還不會切換模型；在 Gemini 中選好那個模型後執行一次 `gemcue models`，或執行 `gemcue models --unlock "名稱"`，名稱要與 `gemcue models` 列出的完全相同，之後就會依工作類型切換。
 - 專用的對話會重複使用，前面的內容有可能影響後面的結果。想全部換新，執行 `gemcue init --renew`。舊對話會留在 Gemini 的側欄，可以自己刪掉。
 - 取回回覆時會借用剪貼簿，用完就還原。剪貼簿記錄工具可能會留下 Gemini 的回覆。
 - 工具透過 macOS 的輔助使用功能操作 Gemini 的畫面，Gemini 改版後可能要跟著更新。支援 Gemini 桌面版 1.159，`gemcue doctor` 會提醒你目前的版本是否在支援範圍。
