@@ -1,6 +1,6 @@
 ---
 name: gemcue
-description: Send work to the Gemini desktop app on this Mac and bring the results back, using the user's own Gemini account with no API key. Use when the user says "have Gemini review this", "show it to Gemini", "use Gemini Desktop", "ask Gemini to make an image / design an icon / suggest names", "have Gemini listen to this audio / watch this video", or when an outside model should review code, scan for security issues or review copy.
+description: Send work to the Gemini desktop app on this Mac and bring the results back, using the user's own Gemini account with no API key. Use when the user says "use gemcue", "have Gemini review this", "show it to Gemini", "use Gemini Desktop", "ask Gemini to make an image / design an icon / suggest names", "have Gemini listen to this audio / watch this video", or when an outside model should review code, scan for security issues or review copy.
 ---
 
 # gemcue

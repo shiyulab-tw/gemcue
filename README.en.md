@@ -22,8 +22,8 @@ Gemini stays behind your other windows while a job runs. Keep working in other a
 
 Two things borrow the keyboard for a moment. Keystrokes during that moment may be lost, and the arrow keys, Space and Return may trigger Gemini's menu:
 
-- Switching the model or thinking level for a job. Gemini stays on that model afterwards. Usually nothing is borrowed when the current choice already matches. If Gemini's window is minimized or hidden, gemcue waits until you pause for 20 seconds, shows the window for the switch, then puts it back. Running `gemcue models` to list the models borrows it too.
-- Saving images with `gemcue fetch`, once per image, for about 0.4 seconds. It waits until you have stopped typing for a second.
+- Switching the model or thinking level for a job. Gemini stays on that model afterwards. Usually nothing is borrowed when the current choice already matches. If Gemini's window is minimized or hidden, gemcue waits until you have not touched the keyboard or mouse for 20 seconds, shows the window for the switch, then puts it back. Running `gemcue models` to list the models borrows it too.
+- Saving images with `gemcue fetch`. This usually does not borrow the keyboard. If gemcue needs to open a Gemini menu, it takes about 0.4 seconds per image and starts only after you have stopped typing for 1 second.
 
 Several agents can send jobs at the same time. Jobs take turns for a few seconds to send, check progress and collect; the rest runs in parallel.
 
@@ -31,7 +31,7 @@ It works with the Gemini window behind other windows, minimized or hidden. Keep 
 
 ## Install
 
-You need an Apple silicon Mac with macOS 15 or later, and the Gemini desktop app, signed in. Gemini History must be on; without it, chats are not saved and gemcue cannot get results back. There are two ways to install; pick one:
+You need an Apple silicon Mac with macOS 15 or later, and the Gemini desktop app signed in to your account. gemcue normally uses about 40 MB of memory, plus about 50 MB for each running job, which is released when the job ends. Gemini History must be on; without it, chats are not saved and gemcue cannot get results back. There are two ways to install; pick one:
 
 | Method | Details |
 |---|---|
@@ -45,7 +45,7 @@ When the installer finishes, gemcue opens by itself, its icon appears in the men
 1. Turn on access: the Device Control and Data Access page in System Settings (Accessibility on earlier macOS versions) opens by itself, with a small permission card next to it. Turn on gemcue in the list and enter an administrator password if asked. The card closes by itself.
 2. Open Gemini: click **Open Gemini** and sign in. If it is not installed, click **Download Gemini** to get it from the official page.
 3. Create the reserved chats: gemcue does this and the card shows its progress. When asked, click the Gemini window; gemcue then works for about 30 seconds. The first time a Google account uses Task mode, Gemini shows a notice from Google. Read it and decide whether to continue.
-4. Apply the suggested settings: click **Use Suggested Settings**. Then tell your agent to run `gemcue guide`, and it knows what to do.
+4. Apply the suggested settings: click **Use Suggested Settings**. When setup is done, gemcue adds a short guide to the AI agents on this Mac and connects Codex if it is installed. Then start a new chat with your AI agent and ask it to use gemcue for the task. For example: "Use gemcue to check this document."
 
 It is fine to stop halfway. Click the menu bar icon and press the main button on the card to carry on from the first unfinished step. Accounts without Task mode can send text only, and the card says so.
 
@@ -54,7 +54,7 @@ It is fine to stop halfway. Click the menu bar icon and press the main button on
 The uv method needs git; on a new Mac, run `xcode-select --install` first to get the Command Line Tools. Then run:
 
 ```bash
-uv tool install git+https://github.com/shiyulab-tw/gemcue@v0.1.7
+uv tool install git+https://github.com/shiyulab-tw/gemcue@v0.1.8
 ```
 
 After installing, run:
@@ -91,9 +91,9 @@ Pick one:
 
 | Your agent | What to do |
 |---|---|
-| Supports skills, such as Claude Code or GitHub Copilot | `gemcue skill --install`; covers every project |
-| Reads `AGENTS.md`, such as GitHub Copilot, Cursor or opencode | Run `gemcue agents-md --write` in the project |
-| Codex | Use MCP: run `gemcue mcp --print-config` and paste the Codex section into `~/.codex/config.toml`. Codex runs commands in a sandbox by default, which blocks running `gemcue` directly |
+| Claude Code, GitHub Copilot, Antigravity, Cursor, opencode or Codex | The installer version connects them during setup, and connects agents you install later. With uv, run `gemcue connect` once; it covers new chats in every project |
+| Another agent that reads `AGENTS.md` | Run `gemcue agents-md --write` in the project folder |
+| Codex (manual setup) | Run `gemcue mcp --print-config` and paste the Codex section into `~/.codex/config.toml`. Codex runs commands in a sandbox by default, which blocks `gemcue`, so it needs MCP |
 | Supports MCP | Run `gemcue mcp --print-config` and paste the matching snippet into the agent's settings |
 | Anything else that can run a command | Have it run `gemcue guide` first |
 
@@ -138,7 +138,7 @@ They are saved to `gemcue-JOB_ID` inside that folder. When one reply contains se
 
 ## Permission
 
-Telling your agent to send a job counts as your approval, so you are not prompted again during the job. Gemini runs ordinary commands without asking. When it does prompt, to run certain commands, download Python packages or access `~/Gemcue`, the tool clicks Allow and records it in the result. It does not answer other prompts, such as sending a message or buying something; those go back to the agent. To have the agent ask you at every prompt instead, run `gemcue config --confirm ask`.
+Telling your agent to send a job counts as your approval, so you are not prompted again during the job. Gemini runs ordinary commands without asking. When it does prompt, to run certain commands, download Python packages or access `~/Gemcue`, the tool clicks Allow and records it in the result. It does not answer other prompts, such as sending a message or buying something; those go back to the agent. To have the agent ask you at every prompt instead, run `gemcue config --confirm ask`. This setting is recommended for files from unknown sources, because such files may contain hidden text that tells Gemini to run commands.
 
 ## Your files
 
@@ -146,7 +146,7 @@ Telling your agent to send a job counts as your approval, so you are not prompte
 - Use `--dry-run` to list what would be sent. Files such as `.env`, private keys and `.ssh` are held back by default. Whatever you send goes to Google.
 - New files Gemini creates are copied back to your folder. Existing files are only updated with `--for edit` or `--apply`, and never if they changed in the meantime.
 - Hidden files and agent instruction files such as `CLAUDE.md` or `AGENTS.md` are never copied back, so they can't be run or followed automatically later.
-- Records and copies are kept for 30 days from their last use so you can ask for changes. The next time you use gemcue, jobs older than that are cleared, along with their copies in that reserved chat's folder under `~/Gemcue`. When a reserved chat moves on to another job, this job's copies are set aside and put back when you follow up. Follow-ups work on that original copy and do not re-read your folder; files you changed in the meantime are never overwritten and show up under conflicts. Before writing a change back, the tool keeps a copy of your original file with the job's copies. To remove them sooner, `gemcue clean` clears collected jobs sent from the current folder, and `gemcue clean --all` clears everything, including jobs not yet collected.
+- Temporary copies made for a job are kept for 1 day from their last use so you can ask for changes; run `gemcue config --keep-files DAYS` to keep them for 1 to 30 days. Uncollected results, files Gemini changed that have not been written back, records of requests and replies, and backups made before editing files are kept for 30 days. Expired items are cleared the next time you use gemcue. When a reserved chat moves on to another job, this job's copies are set aside and put back when you follow up. Follow-ups work on that original copy and do not re-read your folder; files you changed in the meantime are never overwritten and show up under conflicts. Before writing a change back, the tool backs up your original file. To remove them sooner, `gemcue clean` clears collected jobs sent from the current folder, and `gemcue clean --all` clears everything, including jobs not yet collected. Both also remove the records and the backups made before editing files.
 
 ## Limits
 
@@ -160,21 +160,17 @@ Full rules, exit codes and JSON fields: [guide.en.md](https://github.com/shiyula
 
 ## Uninstall
 
-Before removing the program, undo what you added:
+If you used `gemcue agents-md` in a project, first run `gemcue agents-md --remove` there, with the same `--target` if you used one.
 
-1. If you used the installer, right-click the menu bar icon and turn off **Open at Login**.
-2. Run `gemcue skill --remove`.
-3. In each project where you ran `agents-md`, run `gemcue agents-md --remove`, with the same `--target` if you used one.
-4. If you connected over MCP, remove gemcue from your agent's settings.
+**Installer version**: Right-click the menu bar icon and choose **Uninstall gemcue…**. If you cannot find the icon, open **Uninstall gemcue** in the disk image. This removes the app, the Terminal command, gemcue settings, its Accessibility permission and login item, and the gemcue instructions and settings in your AI agents. Temporary copies made for jobs are moved to the Trash. Records of requests and replies, and backups made before editing files, are kept in `~/Library/Application Support/gemcue`; the backup made before adding gemcue to Codex is kept at `~/.codex/config.toml.before-gemcue`. Your files, chats in Gemini, AI agent chat history, and other settings are not affected. If your Mac has more than one user account, settings for the other accounts are not removed; run `gemcue connect --remove` in each of those accounts first.
 
-Then remove the program, depending on how you installed it:
+**uv version**:
 
-- Installer: right-click the icon and choose **Quit gemcue**, delete gemcue from the Applications folder and run `sudo rm /usr/local/bin/gemcue`.
-- uv: run `uv tool uninstall gemcue`.
+1. Run `gemcue connect --remove` to remove the gemcue instructions and settings from your AI agents. If you set up MCP yourself, remove gemcue from your AI agent settings.
+2. Run `uv tool uninstall gemcue`.
+3. Delete `~/Gemcue` and `~/Library/Application Support/gemcue`. They hold file copies, logs, replies, original file backups, and settings.
 
-Finally, delete `~/Gemcue` and `~/Library/Application Support/gemcue`. These two folders hold the file copies, records, replies, backups of your originals and settings.
-
-If you have installed both, the terminal uses whichever comes first in your `PATH`. Keeping only one is recommended.
+If both versions are installed, the terminal uses whichever comes first in `PATH`. Keeping only one is recommended. They share the same settings. To keep using the uv version after uninstalling the installer version, run `gemcue init` and `gemcue connect` again.
 
 ## Development
 
@@ -192,4 +188,4 @@ The last line checks that the landing page matches its source.
 
 [GPL-3.0](https://github.com/shiyulab-tw/gemcue/blob/main/LICENSE). You may use, change and redistribute gemcue, and charge for it. If you redistribute a changed version, publish its source under the same license. The gemcue name and icon are not covered: give a changed version its own name and icon. You may say it is based on gemcue. See [NOTICE](https://github.com/shiyulab-tw/gemcue/blob/main/NOTICE). Licenses for Python and the other open source components inside the installer are listed in [THIRD-PARTY-LICENSES.txt](https://github.com/shiyulab-tw/gemcue/blob/main/packaging/macos/THIRD-PARTY-LICENSES.txt).
 
-This is an independent tool, not affiliated with, endorsed by or supported by Google. Gemini is a trademark of Google LLC. It may stop working if Gemini or its rules change. Before using it, check the terms that apply to your Gemini account. gemcue clicks Allow for you when Gemini asks to run a command, download Python packages or access `~/Gemcue`; you are responsible for what Gemini runs and for the results.
+gemcue is developed independently by ShiyuLab. Gemini is a trademark of Google LLC. gemcue may stop working if Google changes the Gemini app or its policies. Before using gemcue, check the terms that apply to your Gemini account. When Gemini asks to run a command, download Python packages or access `~/Gemcue`, gemcue clicks Allow and Gemini proceeds. To decide yourself each time, run `gemcue config --confirm ask`.

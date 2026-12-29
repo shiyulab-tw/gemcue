@@ -35,7 +35,7 @@ def _instructions():
     return T(
         "gemcue 把工作送進這台 Mac 的 Gemini 桌面版，用使用者自己的 Gemini 額度。"
         "gemcue_send 送件；結果 status 是 running 就用 gemcue_wait 接著等，不要重送。結果有 \"sent\": true 也不要重送。"
-        "這次呼叫沒拿到結果（逾時、被取消）也不要重送：呼叫 gemcue_wait 不帶 job，會接這個專案最近一件還沒收回的。"
+        "這次呼叫沒拿到結果（逾時、被取消）也不要重送：呼叫 gemcue_wait 不帶 job，會接這個專案最近一件還沒取回的。"
         "code 4 是 Gemini 在等確認，先問使用者，再用 gemcue_wait 帶 answer。code 7 是生圖或檔案留在對話裡：生圖用 gemcue_fetch 存，檔案與音訊請使用者在 Gemini 存。"
         "code 3 先跑 gemcue_doctor，把步驟轉告使用者，不要自己改系統設定。code 6 是沒送出，晚點再送。"
         "每個結果的 next 欄位寫了下一步。不要自己去點或打字到 Gemini。",
@@ -45,7 +45,7 @@ def _instructions():
         "Code 4: Gemini is asking for confirmation; ask the user, then call gemcue_wait with answer. Code 7: images or files stayed in the chat; save generated images with gemcue_fetch; files and audio must be saved by the user in Gemini. "
         "Code 3: run gemcue_doctor and pass its steps to the user; do not change system settings yourself. Code 6: nothing was sent; try later. "
         "Every result has a next field naming the next step. Never click or type into Gemini yourself.",
-        "gemcue は、この Mac の Gemini デスクトップアプリに作業を送ります。使うのはユーザー自身の Gemini の利用枠です。" "gemcue_send で送信し、結果の status が running なら gemcue_wait で待ち続けてください。再送はしないでください。結果に \"sent\": true があるときも再送しないでください。" "呼び出しの結果が返らなかった場合（時間切れ、キャンセル）も再送せず、gemcue_wait を job なしで呼び出すと、このプロジェクトで受け取っていない最新のジョブを引き継ぎます。" "code 4 は Gemini が確認を待っています。先にユーザーに聞いてから、gemcue_wait に answer を付けて呼び出してください。code 7 は画像やファイルがチャットに残っています。生成画像は gemcue_fetch で保存し、ファイルと音声はユーザーに Gemini で保存してもらってください。" "code 3 は gemcue_doctor を実行し、手順をユーザーに伝えてください。システム設定を自分で変更しないでください。code 6 は未送信です。後でもう一度送ってください。" "どの結果にも、次の手順を書いた next があります。Gemini を自分でクリックしたり、入力したりしないでください。")
+        "gemcue は、この Mac の Gemini デスクトップアプリに作業を送ります。使うのはユーザー自身の Gemini の利用枠です。" "gemcue_send で送信し、結果の status が running なら gemcue_wait で待ち続けてください。再送はしないでください。結果に \"sent\": true があるときも再送しないでください。" "呼び出しの結果が返らなかった場合（時間切れ、キャンセル）も再送せず、gemcue_wait を job なしで呼び出すと、このプロジェクトで結果を受け取っていない最新のジョブを引き継ぎます。" "code 4 は Gemini が確認を待っています。先にユーザーに聞いてから、gemcue_wait に answer を付けて呼び出してください。code 7 は画像やファイルがチャットに残っています。生成画像は gemcue_fetch で保存し、ファイルと音声はユーザーに Gemini で保存してもらってください。" "code 3 は gemcue_doctor を実行し、手順をユーザーに伝えてください。システム設定を自分で変更しないでください。code 6 は未送信です。後でもう一度送ってください。" "どの結果にも、次の手順を書いた next があります。Gemini を自分でクリックしたり、入力したりしないでください。")
 
 
 def _tools():
@@ -64,14 +64,14 @@ def _tools():
         {"name": "gemcue_send",
          "description": T(
              "把一件工作送給 Gemini 桌面版（使用者自己的 Gemini 額度）並等結果。結果 status 是 running 時呼叫 gemcue_wait，不要重送；有 \"sent\": true 也不要重送。"
-             "這次呼叫沒拿到結果（逾時、被取消）也不要重送，呼叫 gemcue_wait 不帶 job，會接這個專案最近一件還沒收回的。"
+             "這次呼叫沒拿到結果（逾時、被取消）也不要重送，呼叫 gemcue_wait 不帶 job，會接這個專案最近一件還沒取回的。"
              "code 4 是 Gemini 在等確認：先問使用者，再用 gemcue_wait 帶 answer。code 7 是生圖或檔案留在對話裡：生圖用 gemcue_fetch 存，檔案與音訊請使用者在 Gemini 存。"
              "code 3 跑 gemcue_doctor；code 6 是沒送出，晚點再送。Gemini 改了原有的檔案時不會寫回原資料夾，改好的在結果的 stage。",
              "Send one job to the Gemini desktop app (the user's own Gemini quota) and wait for the result. If status is running, call gemcue_wait; never send again, and never resend when \"sent\": true. "
              "If this call returned no result (timeout or cancelled), do not resend: call gemcue_wait without job to pick up this project's latest uncollected job. "
              "Code 4: Gemini is asking for confirmation; ask the user, then call gemcue_wait with answer. Code 7: images or files stayed in the chat; save generated images with gemcue_fetch; files and audio must be saved by the user in Gemini. "
              "Code 3: run gemcue_doctor. Code 6: nothing was sent; try later. Changes to existing files are not written back; the changed copies are under stage in the result.",
-             "Gemini デスクトップアプリに作業を 1 件送り（ユーザー自身の Gemini の利用枠）、結果を待ちます。status が running なら、再送せずに gemcue_wait を呼び出してください。\"sent\": true のときも再送しないでください。" "呼び出しの結果が返らなかった場合（時間切れ、キャンセル）も再送せず、gemcue_wait を job なしで呼び出すと、このプロジェクトで受け取っていない最新のジョブを引き継ぎます。" "code 4 は Gemini が確認を待っています。先にユーザーに聞いてから、gemcue_wait に answer を付けて呼び出してください。code 7 は画像やファイルがチャットに残っています。生成画像は gemcue_fetch で保存し、ファイルと音声はユーザーに Gemini で保存してもらってください。" "code 3 は gemcue_doctor を実行してください。code 6 は未送信です。後でもう一度送ってください。既存ファイルの変更は元のフォルダに書き戻しません。変更後の複製は結果の stage にあります。"),
+             "Gemini デスクトップアプリに作業を 1 件送り（ユーザー自身の Gemini の利用枠）、結果を待ちます。status が running なら、再送せずに gemcue_wait を呼び出してください。\"sent\": true のときも再送しないでください。" "呼び出しの結果が返らなかった場合（時間切れ、キャンセル）も再送せず、gemcue_wait を job なしで呼び出すと、このプロジェクトで結果を受け取っていない最新のジョブを引き継ぎます。" "code 4 は Gemini が確認を待っています。先にユーザーに聞いてから、gemcue_wait に answer を付けて呼び出してください。code 7 は画像やファイルがチャットに残っています。生成画像は gemcue_fetch で保存し、ファイルと音声はユーザーに Gemini で保存してもらってください。" "code 3 は gemcue_doctor を実行してください。code 6 は未送信です。後でもう一度送ってください。既存ファイルの変更は元のフォルダに書き戻しません。変更後の複製は結果の stage にあります。"),
          "annotations": {"openWorldHint": True, "destructiveHint": False},
          "inputSchema": {"type": "object", "required": ["prompt"], "properties": {
              "prompt": {"type": "string", "description": T("要 Gemini 做的事。Gemini 看不到你電腦上的檔案，只寫檔名它讀不到：內容寫進來，或放進 files",
@@ -88,7 +88,7 @@ def _tools():
              "continue_job": {"type": "string", "description": T("接續這一件的對話（件號）", "Continue this job's conversation (job ID)", "このジョブの会話を続ける（ジョブ ID）")},
              "wait_seconds": wait("gemcue_send")}}},
         {"name": "gemcue_wait",
-         "description": T("繼續等一件做完並收回結果，不會重送。Gemini 在等確認（code 4）時，問過使用者再帶 answer。",
+         "description": T("繼續等一件做完並取回結果，不會重送。Gemini 在等確認（code 4）時，問過使用者再帶 answer。",
                           "Keep waiting for a job and collect its result; never sends again. When Gemini is asking (code 4), ask the user first, then pass answer.",
                           "ジョブが終わるまで続けて待ち、結果を受け取ります。再送はしません。Gemini が確認を待っているとき（code 4）は、先にユーザーに聞いてから answer を付けてください。"),
          "inputSchema": {"type": "object", "properties": {
@@ -96,7 +96,7 @@ def _tools():
              "answer": {"type": "string", "enum": ["allow", "deny"], "description": T("使用者對確認框的回答", "The user's answer to the confirmation prompt", "確認画面に対するユーザーの回答")},
              "wait_seconds": wait("gemcue_wait")}}},
         {"name": "gemcue_read",
-         "description": T("讀一件已經收回的回覆，不碰 Gemini。", "Read a collected reply again; does not touch Gemini.", "受け取り済みの応答を読みます。Gemini には触れません。"),
+         "description": T("讀一件已經取回的回覆，不碰 Gemini。", "Read a collected reply again; does not touch Gemini.", "受け取り済みの応答を読みます。Gemini には触れません。"),
          "inputSchema": {"type": "object", "properties": {"job": job, "project_dir": proj}}, "annotations": ro},
         {"name": "gemcue_fetch",
          "description": T("把留在 Gemini 對話裡的生圖存下來，回檔案路徑；檔案與音訊拿不到，請使用者在 Gemini 存。使用者在用電腦時會等空檔；結果有 left 代表還沒存完，再呼叫一次 gemcue_fetch。",

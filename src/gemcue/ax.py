@@ -123,6 +123,19 @@ def ask_trust():
     return bool(AXIsProcessTrustedWithOptions({kAXTrustedCheckOptionPrompt: True}))
 
 
+def prompts():
+    from AppKit import NSRunningApplication
+    from Quartz import CGWindowListCopyWindowInfo, kCGNullWindowID, kCGWindowListOptionAll
+    apps = {a.processIdentifier(): a for a in NSRunningApplication.runningApplicationsWithBundleIdentifier_("com.apple.accessibility.universalAccessAuthWarn")}
+    return {w["kCGWindowNumber"]: apps[w["kCGWindowOwnerPID"]] for w in CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID) or ()
+            if w["kCGWindowOwnerPID"] in apps} if apps else {}
+
+
+def close_prompt():
+    for app in set(prompts().values()):
+        app.forceTerminate()
+
+
 def idle_seconds():
     from Quartz import CGEventSourceSecondsSinceLastEventType, kCGEventSourceStateCombinedSessionState, kCGAnyInputEventType
     return CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState, kCGAnyInputEventType)
@@ -228,8 +241,8 @@ class UI:
         self.A = A
         require_app()
         if not trusted():
-            raise NotReady(T(f"還沒授權 gemcue 操作 Gemini：系統設定 > 隱私權與安全性 > {settings_page()}，"
-                           f"把「{host_app()}」加進去打勾，再重跑一次", f"gemcue is not allowed to control Gemini yet. In System Settings > Privacy & Security > {settings_page()}, add and enable \"{host_app()}\", then run again",
+            raise NotReady(T(f"尚未授權 gemcue 操作 Gemini：請在「系統設定 > 隱私權與安全性 > {settings_page()}」"
+                           f"加入「{host_app()}」並打開開關，再執行一次", f"gemcue is not allowed to control Gemini yet. In System Settings > Privacy & Security > {settings_page()}, add \"{host_app()}\", turn it on, and try again",
                              f"gemcue に Gemini の操作がまだ許可されていません。「システム設定」>「プライバシーとセキュリティ」>「{settings_page()}」で「{host_app()}」を追加してオンにし、もう一度実行してください"))
         self.app = A.AXUIElementCreateApplication(require_running())
 
@@ -441,7 +454,7 @@ def unminimized(ui, log=lambda m: None, idle=None):
         yield
         return
     if (idle or idle_seconds)() < RESTORE_IDLE:
-        raise Busy(T(f"Gemini 視窗縮在 Dock 或隱藏著，等使用者 {RESTORE_IDLE} 秒沒動鍵盤滑鼠再暫時叫出來", f"Gemini's window is minimized or hidden; waiting until the user is idle for {RESTORE_IDLE} seconds to show it briefly",
+        raise Busy(T(f"Gemini 視窗縮到最小或已隱藏，等使用者 {RESTORE_IDLE} 秒沒動鍵盤滑鼠再暫時叫出來", f"Gemini's window is minimized or hidden; waiting until the user has been idle for {RESTORE_IDLE} seconds to show it briefly",
                      f"Gemini のウインドウは最小化または非表示になっています。キーボードとマウスの操作が {RESTORE_IDLE} 秒止まったら、一時的に表示します"))
     was = front_bundle()
     if hid:
@@ -453,7 +466,7 @@ def unminimized(ui, log=lambda m: None, idle=None):
         ui.wait(lambda: not ui.attr(w, "AXMinimized"), 3, T("還原 Gemini 視窗", "restore Gemini's window", "Gemini のウインドウを元に戻す"))
     if was != BUNDLE:
         ui.give_back(was)
-    log(T("Gemini 視窗縮在 Dock 或隱藏著：暫時叫出來，做完放回原樣", "Gemini's window was minimized or hidden: shown briefly, will be put back afterwards", "最小化または非表示だった Gemini のウインドウを一時的に表示しました。終わったら元の状態に戻します"))
+    log(T("Gemini 視窗縮到最小或已隱藏：暫時叫出來，做完放回原樣", "Gemini's window was minimized or hidden: shown briefly, will be put back afterwards", "最小化または非表示だった Gemini のウインドウを一時的に表示しました。終わったら元の状態に戻します"))
     try:
         yield
     finally:

@@ -69,8 +69,8 @@ def status():
     access, gemini = ax.trusted(), bool(ax.running())
     state = "paused" if since else "attention" if not (access and gemini) else "working" if live or waiting else "idle"
     text_only = bool(core._load("setup.json", {}).get("text_only"))
-    ready = bool(done) or text_only or any(not s.get("retired") for s in core.slots().values())
-    return {"status": "ok", "state": state, "ready": ready, "text_only": text_only, "no_choice": core.no_choice(),
+    slots = any(not s.get("retired") for s in core.slots().values())
+    return {"status": "ok", "state": state, "ready": bool(done) or text_only or slots, "slots": slots, "text_only": text_only, "no_choice": core.no_choice(),
             "default_set": bool(core.config().get("default")), "gemini_installed": bool(ax.app_path()), "paused_since": since, "accessibility": access, "gemini_running": gemini,
             "running": [{"project": name(j["cwd"]), "since": j["sent"]} for j in live],
             "queued": [{"project": name(t["cwd"]), "since": t["since"]} for t in waiting],

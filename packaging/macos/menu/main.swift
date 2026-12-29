@@ -57,21 +57,32 @@ struct Status: Decodable {
     var last: Last?, not_sent: Missed?, paused_since: Double?
     var ready: Bool?
     var gemini_installed: Bool?, default_set: Bool?, text_only: Bool?
+    var slots: Bool?
     var no_choice: Bool?
-    var unset: Bool { ready == false && state != "paused" }
+    var noChats: Bool { ready == false || slots == false && text_only != true }
+    var unset: Bool { noChats && state != "paused" }
     var todo: Int {
         if state == "paused" { return 0 }
         if !accessibility { return 1 }
         if gemini_installed == false || !gemini_running { return 2 }
-        if ready == false { return 3 }
+        if noChats { return 3 }
         return default_set == false && running.isEmpty && queued.isEmpty ? 4 : 0
     }
     var able: Bool { accessibility && gemini_running }
     var step: Int {
         if state == "paused" { return 0 }
-        if ready == false { return !accessibility ? 1 : gemini_installed == false || !gemini_running ? 2 : 3 }
+        if noChats { return !accessibility ? 1 : gemini_installed == false || !gemini_running ? 2 : 3 }
         return default_set == false && accessibility && gemini_running && running.isEmpty && queued.isEmpty ? 4 : 0
     }
+}
+
+func doneNote(_ now: Status, _ linked: Bool, _ other: String?) -> String {
+    let first = now.text_only == true ? T("設定完成，這個帳號只能送純文字。\n", "All set. This account can send plain text only.", "設定が完了しました。このアカウントで送れるのはテキストだけです。")
+        : now.no_choice == true ? T("設定完成，模型由 Gemini 自動選。\n", "All set. Gemini picks the model.", "設定が完了しました。モデルは Gemini が自動で選びます。")
+        : T("設定完成。\n", "All set.", "設定が完了しました。")
+    let how = linked ? T("在 AI agent 開新對話，交辦工作時請它使用 gemcue。", " Start a new chat with your AI agent and ask it to use gemcue for the task.", "\nAI エージェントで新しいチャットを開き、作業を頼むときに gemcue を使うように伝えてください。")
+        : T("請你的 agent 執行「gemcue guide」，就能開始用。", " Ask your agent to run \"gemcue guide\" to get started.", "\nエージェントに「gemcue guide」を実行してもらうと使えます。")
+    return first + how + (other.map { "\n\n" + $0 } ?? "")
 }
 
 struct Setup {
@@ -344,7 +355,7 @@ final class Card: NSViewController {
             main = button(m.0, m.1, symbol: m.2, primary: true)
         }
         if let note = note ?? (setup == nil && !off && s.text_only == true ? T("這個帳號只能送純文字，不能送資料夾與圖片。", "This account can send plain text only, not folders or images.", "このアカウントで送れるのはテキストだけです。フォルダと画像は送れません。") : nil) {
-            stack.addArrangedSubview(para(note, soft, .systemFont(ofSize: 11.5), width: W - 32, lines: 3))
+            stack.addArrangedSubview(para(note, soft, .systemFont(ofSize: 11.5), width: W - 32, lines: 9))
         }
         if slow {
             small = button(off ? T("正在暫停…", "Pausing…", "一時停止の処理中…") : T("正在恢復…", "Resuming…", "再開しています…"), "wait")
@@ -361,9 +372,9 @@ final class Card: NSViewController {
 final class Menu: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     let pop = NSPopover(), card = Card()
-    var now = Status(), blink: Timer?, lit = true, watch: [DispatchSourceFileSystemObject] = [], selfWatch: DispatchSourceFileSystemObject?, pending = false
+    var now = Status(), blink: Timer?, lit = true, watch: [DispatchSourceFileSystemObject] = [], selfWatch: DispatchSourceFileSystemObject?, agents: DispatchSourceFileSystemObject?, pending = false
     var turn = 0, switching = false, slow = false, note: String?, poll: Timer?, ticks = 0
-    var guiding = false, loaded = false, last = 0, busy = 0, progress: String?, failed: (step: Int, why: String)?, finished = false, running: Process?, granted = 0
+    var guiding = false, loaded = false, last = 0, busy = 0, progress: String?, failed: (step: Int, why: String)?, finished = false, linked = false, other: String?, running: Process?, granted = 0
 
     func applicationDidFinishLaunching(_ n: Notification) {
         item.button?.target = self; item.button?.action = #selector(toggle); item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -373,7 +384,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if pop.responds(to: Selector(("setShouldHideAnchor:"))) { pop.setValue(true, forKey: "shouldHideAnchor") }
         card.act = { [weak self] in self?.handle($0) }
         if CommandLine.arguments.contains("--shot") { shoot(); return }
-        draw(); refresh(); follow(); watchSelf()
+        draw(); refresh(); follow(); watchSelf(); watchAgents()
         let c = NSWorkspace.shared.notificationCenter
         for k in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
             c.addObserver(forName: k, object: nil, queue: .main) { [weak self] n in
@@ -407,6 +418,20 @@ final class Menu: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
         }
         s.setCancelHandler { close(fd) }; s.resume(); selfWatch = s
+    }
+
+    func watchAgents() {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let there = { Set([".claude", ".codex"].filter { FileManager.default.fileExists(atPath: home.appendingPathComponent($0).path) }) }
+        gemcue(["connect", "--auto", "--json"], on: serial) { _ in }
+        let fd = open(home.path, O_EVTONLY); if fd < 0 { return }
+        var known = there()
+        let s = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: .main)
+        s.setEventHandler {
+            let now = there(), new = !now.subtracting(known).isEmpty; known = now
+            if new { DispatchQueue.main.asyncAfter(deadline: .now() + 10) { gemcue(["connect", "--auto", "--json"], on: serial) { _ in } } }
+        }
+        s.setCancelHandler { close(fd) }; s.resume(); agents = s
     }
 
     func follow() {
@@ -463,7 +488,13 @@ final class Menu: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         case 2, 4: reveal()
         default:
             if now.default_set == false { last = was; return }
-            guiding = false; finished = true; reveal()
+            guiding = false
+            gemcue(["connect", "--setup", "--json"], on: serial) { [weak self] d in
+                let r = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
+                self?.linked = r?["status"] as? String == "ok" && (r?["installed"] as? [Any])?.isEmpty == false
+                self?.other = r?["other"] as? String
+                self?.finished = true; self?.reveal()
+            }
         }
     }
 
@@ -566,9 +597,7 @@ final class Menu: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
         }
         keepLooking()
-        let done = finished && setup == nil ? (now.text_only == true ? T("只能送純文字。請你的 agent 執行「gemcue guide」，就能開始用。", "Plain text only. Ask your agent to run \"gemcue guide\" to get started.", "送れるのはテキストだけです。エージェントに\n「gemcue guide」を実行してもらうと使えます。")
-                                                                  : now.no_choice == true ? T("設定完成，模型由 Gemini 自動選。請你的 agent 執行「gemcue guide」，就能開始用。", "All set. Gemini picks the model. Ask your agent to run \"gemcue guide\" to get started.", "設定が完了しました。モデルは Gemini が自動で選びます。エージェントに\n「gemcue guide」を実行してもらうと使えます。")
-                                                                  : T("設定完成。請你的 agent 執行「gemcue guide」，就能開始用。", "All set. Ask your agent to run \"gemcue guide\" to get started.", "設定が完了しました。エージェントに\n「gemcue guide」を実行してもらうと使えます。")) : nil
+        let done = finished && setup == nil ? doneNote(now, linked, other) : nil
         let hidden = squeezed && setup == nil ? T("選單列放不下 gemcue 的圖示。之後要看這個畫面，請打開「應用程式」裡的 gemcue。", "The menu bar has no room for the gemcue icon. To see this panel again, open gemcue from Applications.",
                                                   "メニューバーに gemcue のアイコンを表示する空きがありません。この画面をもう一度見るには、「アプリケーション」の gemcue を開いてください。") : nil
         card.show(now, note: note ?? done ?? hidden, slow: slow, setup: setup)
@@ -601,7 +630,19 @@ final class Menu: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         m.addItem(withTitle: T("檢查更新…", "Check for Updates…", "アップデートを確認…"), action: #selector(checkUpdate), keyEquivalent: "").target = self
         m.addItem(.separator())
         m.addItem(withTitle: T("結束 gemcue", "Quit gemcue", "gemcue を終了"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        m.addItem(.separator())
+        m.addItem(withTitle: T("移除 gemcue…", "Uninstall gemcue…", "gemcue をアンインストール…"), action: #selector(uninstall), keyEquivalent: "").target = self
         return m
+    }
+    @objc private func uninstall() {
+        let name = "Uninstall gemcue.app", dir = FileManager.default.temporaryDirectory.appendingPathComponent("gemcue-uninstall-\(UUID().uuidString)")
+        guard let from = Bundle.main.url(forResource: name, withExtension: nil) else { return }
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: from, to: dir.appendingPathComponent(name))
+        } catch { NSSound.beep(); return }
+        let c = NSWorkspace.OpenConfiguration(); c.activates = true
+        NSWorkspace.shared.openApplication(at: dir.appendingPathComponent(name), configuration: c)
     }
     @objc private func checkUpdate() {
         let page = URL(string: "https://github.com/shiyulab-tw/gemcue/releases/latest")!
@@ -715,6 +756,9 @@ final class Menu: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             ("step3-long", chats, Setup(step: 3, busy: true, progress: String(repeating: T("很長的進度訊息，", "a very long progress message, ", "とても長い進行状況のメッセージ、"), count: 20)), nil),
             ("step3-failed", chats, Setup(step: 3, error: firstSentence(T("找不到「新對話」按鈕。側欄收起來的話請展開", "Cannot find the New chat button. Expand the sidebar if it is collapsed", "「新しいチャット」ボタンが見つかりません。サイドバーを閉じている場合は開いてください"))), nil),
             ("step4", last, Setup(step: 4), nil), ("step4-running", last, Setup(step: 4, busy: true), nil),
+            ("done-linked", Status(ready: true, default_set: true), nil, doneNote(Status(), true, nil)),
+            ("done-two", Status(ready: true, default_set: true), nil, doneNote(Status(), true, T("這台電腦還有 uv 版的 gemcue，終端機會優先使用 uv 版。若只想保留安裝檔版，請執行 uv tool uninstall gemcue。", "This Mac also has the uv version of gemcue, which takes precedence in Terminal. To keep only the installer version, run: uv tool uninstall gemcue",
+                                                                                                "この Mac には uv 版の gemcue もあり、ターミナルでは uv 版が優先されます。インストーラ版だけを残す場合は、uv tool uninstall gemcue を実行してください。"))),
             ("done", Status(ready: true, default_set: true), nil, T("設定完成。請你的 agent 執行「gemcue guide」，就能開始用。", "All set. Ask your agent to run \"gemcue guide\" to get started.", "設定が完了しました。エージェントに\n「gemcue guide」を実行してもらうと使えます。")),
             ("done-textonly", Status(ready: true, default_set: true, text_only: true), nil, T("只能送純文字。請你的 agent 執行「gemcue guide」，就能開始用。", "Plain text only. Ask your agent to run \"gemcue guide\" to get started.", "送れるのはテキストだけです。エージェントに\n「gemcue guide」を実行してもらうと使えます。"))]
         setups += cases.map { ($0.0, $0.1, nil, nil) }
@@ -741,6 +785,8 @@ final class Menu: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         try? r.representation(using: .png, properties: [:])?.write(to: u)
     }
 }
+
+if CommandLine.arguments.contains("--forget-login") { try? SMAppService.mainApp.unregister(); exit(0) }
 
 let app = NSApplication.shared, menu = Menu()
 app.setActivationPolicy(.accessory)

@@ -1,6 +1,6 @@
 ---
 name: gemcue
-description: 把工作送給這台 Mac 上的 Gemini 桌面版並拿回結果，用使用者自己的 Gemini 帳號，不用 API 金鑰。使用者說「送 Gemini 審」「給 Gemini 看」「用 Gemini 桌面版」「請 Gemini 生圖／設計 icon／取名」「用 Gemini 聽音檔／看影片」，或需要外部模型審程式碼、資安掃描、審文案時使用。
+description: 把工作送給這台 Mac 上的 Gemini 桌面版並拿回結果，用使用者自己的 Gemini 帳號，不用 API 金鑰。使用者說「用 gemcue」「送 Gemini 審」「給 Gemini 看」「用 Gemini 桌面版」「請 Gemini 生圖／設計 icon／取名」「用 Gemini 聽音檔／看影片」，或需要外部模型審程式碼、資安掃描、審文案時使用。
 ---
 
 # gemcue

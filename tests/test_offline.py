@@ -4,6 +4,7 @@ import re
 import subprocess
 import os
 import errno
+import getpass
 import io
 import tempfile
 import time
@@ -828,6 +829,25 @@ class Jobs(unittest.TestCase):
         self.assertIsNone(core.slots()["slot-1"]["job"])
         self.assertTrue((outside / "keep.txt").is_file())
 
+    def test_copies_go_first_and_records_stay(self):
+        stage = self.old_job_in_slot("a", reply="回覆")
+        self.job("b"), self.job("wait", pending=True)
+        for x in (core._stash("b"), core._stash("wait"), core._backup("b")):
+            x.mkdir(parents=True)
+            (x / "f.txt").write_text("檔案")
+        def after(days):
+            with mock.patch.object(core.time, "time", return_value=time_now() + days * 86400 + 10):
+                core.expire()
+        core.set_keep_files(3), after(2)
+        self.assertTrue(core._stash("b").is_dir())
+        core._save("config.json", {"keep_files": "壞掉"})
+        self.assertEqual(core.keep_files(), 1)
+        after(2)
+        self.assertEqual((core._stash("b").exists(), list(stage.iterdir()), core.slots()["slot-1"]["job"]), (False, [], None))
+        self.assertEqual((core.load_job("a")["reply"], core._backup("b").is_dir(), core._stash("wait").is_dir()), ("回覆", True, True))
+        after(31)
+        self.assertEqual((core.load_job("b"), core._backup("b").exists(), bool(core.load_job("wait"))), (None, False, True))
+
     def test_expire_leaves_waiting_and_reused_slots(self):
         stage = self.old_job_in_slot("wait", pending=True)
         with self.later():
@@ -1183,6 +1203,13 @@ class AgentsMd(unittest.TestCase):
             self.assertTrue(text.startswith("# 專案\n\n原有內容\n\n"))
             self.run_("--remove")
             self.assertEqual(Path("AGENTS.md").read_text(), "# 專案\n\n原有內容\n")
+
+    def test_only_the_gemcue_part_is_saved(self):
+        with tempfile.TemporaryDirectory() as d, contextlib.chdir(d):
+            Path("AGENTS.md").write_text(f"# 專案\n\n原有內容\n\n{cli.MARK[0]}\n舊版的說明\n{cli.MARK[1]}\n", encoding="utf-8")
+            kept = Path(json.loads(self.run_("--write", "--json"))["kept"])
+            self.assertEqual(kept.read_text(encoding="utf-8"), f"{cli.MARK[0]}\n舊版的說明\n{cli.MARK[1]}")
+            self.assertNotIn("kept", json.loads(self.run_("--remove", "--json")))
 
     def test_print_only_by_default(self):
         with tempfile.TemporaryDirectory() as d, contextlib.chdir(d):
@@ -3468,6 +3495,434 @@ class Installer(unittest.TestCase):
         self.assertIn("(argc == 1 || installed) && getppid() == 1", launcher)
         self.assertIn("{menu, installed ? argv[1] : NULL, NULL}", launcher)
         self.assertIn(f'CommandLine.arguments.contains("{arg}")', (mac / "menu/main.swift").read_text())
+
+
+class Uninstaller(unittest.TestCase):
+    def remove(self, link=None, app=True, running=""):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        root = Path(d.name).resolve()
+        self.app, self.link, self.log, out = root / "Applications/gemcue.app", root / "bin/gemcue", root / "log", root / "out.json"
+        (root / "fake").mkdir(), self.link.parent.mkdir()
+        for name, body in {"launchctl": 'shift 2; exec "$@"', "sudo": 'shift 3; exec "$@"', "lsof": f"echo {running}", **{n: f'echo {n} "$@" >> "{self.log}"' for n in ("tccutil", "pkgutil")}}.items():
+            (root / "fake" / name).write_text(f"#!/bin/sh\n{body}\n")
+            (root / "fake" / name).chmod(0o755)
+        if app:
+            (self.app / "Contents/MacOS").mkdir(parents=True)
+            for name in ("gemcue", "gemcue-menu"):
+                f = self.app / "Contents/MacOS" / name
+                f.write_text(f'#!/bin/sh\necho {name} "$@" "$GEMCUE_LANG" >> "{self.log}"\necho \'{{"status": "ok"}}\'\n')
+                f.chmod(0o755)
+        self.link.symlink_to(link or self.app / "Contents/MacOS/gemcue")
+        s = (Path(__file__).parents[1] / "packaging/macos/uninstaller/remove.sh").read_text(encoding="utf-8")
+        s = s.replace("APP=/Applications/gemcue.app", f'APP="{self.app}"').replace("LINK=/usr/local/bin/gemcue", f'LINK="{self.link}"')
+        self.assertNotIn("=/Applications", s)
+        r = subprocess.run(["/bin/sh", "-c", s, "remove.sh", getpass.getuser(), "ja", str(out)], env={"PATH": f"{root / 'fake'}:/usr/bin:/bin"}, capture_output=True, text=True)
+        self.out = out.read_text() if out.exists() else ""
+        self.did = self.log.read_text().splitlines() if self.log.exists() else []
+        return r.returncode
+
+    def test_settings_go_first_then_the_app(self):
+        self.assertEqual(self.remove(), 0)
+        self.assertEqual(self.did[:4], ["gemcue connect --remove --json ja", "gemcue _owned ja", "gemcue-menu --forget-login ja", "tccutil reset Accessibility com.shiyulab.gemcue"])
+        self.assertEqual((self.did[-1], json.loads(self.out)), ("pkgutil --forget com.shiyulab.gemcue", {"status": "ok"}))
+        self.assertEqual((self.app.exists(), self.link.is_symlink()), (False, False))
+
+    def test_running_copies_are_stopped_first(self):
+        p = subprocess.Popen(["/bin/sleep", "60"])
+        self.addCleanup(p.kill)
+        threading.Thread(target=p.wait, daemon=True).start()
+        self.assertEqual(self.remove(running=p.pid), 0)
+        self.assertEqual((p.poll(), self.app.exists()), (-15, False))
+
+    def test_finished_window_does_not_contradict_itself(self):
+        s = (Path(__file__).parents[1] / "packaging/macos/uninstaller/main.swift").read_text(encoding="utf-8")
+        self.assertIn("var notes = skills.isEmpty && !codex ? [Copy.doneNote] : []", s)
+        self.assertLess(s.index("trashItem(at:"), s.index('for f in of("delete")'))
+
+    def test_command_from_another_install_is_kept(self):
+        self.assertEqual(self.remove(link="/opt/other/gemcue"), 0)
+        self.assertEqual((self.app.exists(), self.link.is_symlink()), (False, True))
+
+    def test_nothing_happens_without_the_app(self):
+        self.assertEqual(self.remove(app=False), 1)
+        self.assertEqual((self.did, self.link.is_symlink()), ([], True))
+
+    def test_only_what_gemcue_made_goes_to_the_trash(self):
+        with tempfile.TemporaryDirectory() as d:
+            state, work = Path(d).resolve() / "state", Path(d).resolve() / "Gemcue"
+            def listed():
+                with mock.patch.object(core, "STATE", state), mock.patch.object(files, "ROOT", work), mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                    self.assertEqual(cli.cmd_owned([]), 0)
+                return json.loads(out.getvalue())
+            self.assertEqual(listed()["trash"], [])
+            for x in (state / "jobs", state / "stash", work / "slot-1", work / "slot-12"):
+                x.mkdir(parents=True)
+            for x in (state / "config.json", state / "slots.json.123", state / ".DS_Store"):
+                x.write_text("{}")
+            r = listed()
+            self.assertEqual((r["trash"], r["delete"], r["kept"], r["left"]), ([str(work)], [str(state)], [], []))
+            (state / "stash/a").mkdir()
+            self.assertEqual((listed()["trash"], listed()["delete"]), ([str(state), str(work)], []))
+            (state / "jobs/a.json").write_text("{}"), (state / "backup/a").mkdir(parents=True)
+            self.assertEqual((listed()["kept"], listed()["left"]), ([str(state / "backup"), str(state / "jobs")], []))
+            for x in (state / "my.json", work / "slot-1-mine", work / "照片.jpg"):
+                x.write_text("我的")
+            r = listed()
+            self.assertEqual(r["left"], [str(state), str(work)])
+            self.assertEqual(sorted(r["trash"]), sorted(map(str, (state / "stash", work / "slot-1", work / "slot-12"))))
+            self.assertEqual(sorted(r["delete"]), sorted(map(str, (state / "config.json", state / "slots.json.123"))))
+
+    def test_list_of_own_data_is_complete(self):
+        src = "".join(f.read_text(encoding="utf-8") for f in (Path(__file__).parents[1] / "src/gemcue").glob("*.py"))
+        names = {*re.findall(r'_(?:save|load)\("([^"]+)"', src), *re.findall(r'STATE / f?"([\w.]+)', src)}
+        self.assertGreater(len(names), 15)
+        self.assertEqual(names - set(cli.STATE_ITEMS), set())
+
+    def test_window_has_every_message_in_three_languages(self):
+        s = (Path(__file__).parents[1] / "packaging/macos/uninstaller/main.swift").read_text(encoding="utf-8")
+        self.assertNotRegex(s, r', ""[,)]')
+
+
+class Reviewed(unittest.TestCase):
+    MAC = Path(__file__).parents[1] / "packaging/macos"
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.d = Path(d.name).resolve()
+        p = mock.patch.object(core, "STATE", self.d / "state")
+        p.start(), self.addCleanup(p.stop)
+
+    def test_only_copy_is_kept_as_long_as_the_record(self):
+        old = time.time() - 2 * 86400
+        for jid, more in (("a", {}), ("b", {"orphaned": True}), ("c", {"unapplied": True}), ("d", {"unapplied": False})):
+            core._save(f"jobs/{jid}.json", {"id": jid, "started": old, "touched": old, "pending": False, "cwd": "/p", **more})
+            (core.STATE / "stash" / jid).mkdir(parents=True)
+        core.expire()
+        self.assertEqual(sorted(x.name for x in (core.STATE / "stash").iterdir()), ["b", "c"])
+        for jid in "bc":
+            core._save(f"jobs/{jid}.json", {"id": jid, "started": 1, "touched": time.time() - core.KEEP - 9, "pending": False, "cwd": "/p", "orphaned": True})
+        core.expire()
+        self.assertEqual(list((core.STATE / "stash").iterdir()), [])
+
+    def test_unapplied_versions_are_noted(self):
+        stage, folder = self.d / "stage", self.d / "work"
+        st = {"id": "x", "stage": str(stage), "folder": str(folder), "source": None, "before": {}, "apply": False}
+        with mock.patch.object(files, "copy_back", return_value=({"created": [], "modified": [], "not_applied": ["a.txt"], "conflicts": [], "blocked": []}, {}, {})):
+            core._collect(st, {})
+            self.assertTrue(st["unapplied"])
+        with mock.patch.object(files, "copy_back", return_value=({"created": ["b"], "modified": [], "not_applied": [], "conflicts": [], "blocked": []}, {}, {})):
+            core._collect(st, {})
+            self.assertFalse(st["unapplied"])
+
+    def test_files_made_for_text_jobs_are_not_deleted(self):
+        (core.STATE / "blank/abc").mkdir(parents=True)
+        core._save("config.json", {})
+        with mock.patch.object(files, "ROOT", self.d / "none"), mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            cli.cmd_owned([])
+        got = json.loads(out.getvalue())
+        self.assertEqual((got["kept"], got["delete"]), ([str(core.STATE / "blank")], [str(core.STATE / "config.json")]))
+
+    def test_project_file_cannot_name_a_folder_outside(self):
+        p = self.d / "project"
+        (p / "docs").mkdir(parents=True), (self.d / "private").mkdir()
+        (p / "link").symlink_to(self.d / "private")
+        for bad in (str(self.d / "private"), "../private", "link"):
+            (p / ".gemcue.toml").write_text(f'mode = "task"\nmodel = "neon"\nfolder = "{bad}"\n')
+            with self.assertRaises(UsageError, msg=bad):
+                core.settle(None, None, None, None, False, False, p)
+        (p / ".gemcue.toml").write_text('mode = "task"\nmodel = "neon"\nfolder = "docs"\n')
+        got = core.settle(None, None, None, None, False, False, p)
+        self.assertEqual(got["folder"], str(p / "docs"))
+        self.assertIn(str(p / "docs"), got["source"])
+
+    def test_root_reads_nothing_the_user_can_change(self):
+        s, sh, build = ((self.MAC / f).read_text(encoding="utf-8") for f in ("uninstaller/main.swift", "uninstaller/remove.sh", "build.sh"))
+        self.assertIn('["/bin/sh", "-c", removeScript,', s)
+        self.assertNotIn("cp uninstaller/remove.sh", build)
+        self.assertIn("#if !WITH_SCRIPT\nlet removeScript = \"\"\n#endif", s)
+        self.assertIn('-D WITH_SCRIPT -target arm64-apple-macos15.0 uninstaller/main.swift "$OUT/script.swift"', build)
+        for line in sh.splitlines():
+            if '"$out' in line:
+                self.assertRegex(line, r"^as_user /bin/sh -c '[^']*>\"\$1\"")
+        self.assertNotIn('"""', sh)
+
+    def test_source_checkout_is_not_used_for_copies(self):
+        root = self.d / "Gemcue"
+        (root / ".git").mkdir(parents=True)
+        mode = root.stat().st_mode
+        with mock.patch.object(files, "ROOT", root), self.assertRaises(UsageError):
+            files.prepare(root)
+        self.assertEqual(root.stat().st_mode, mode)
+
+    def test_more_key_files_are_left_out(self):
+        for n in (".dev.vars", "office.ovpn", "kubeconfig", "app-firebase-adminsdk-x1.json", "local.settings.json"):
+            self.assertTrue(files.secret(n), n)
+
+
+class AfterReinstall(unittest.TestCase):
+    def test_old_records_do_not_count_as_set_up(self):
+        from gemcue import status
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(core, "STATE", Path(d)), mock.patch.object(ax, "trusted", return_value=True), \
+                mock.patch.object(ax, "running", return_value=True), mock.patch.object(ax, "app_path", return_value="/g"):
+            core._save("jobs/old.json", {"id": "old", "started": 1, "sent": 1, "touched": 1, "pending": False, "cwd": "/p"})
+            s = status.status()
+            self.assertEqual((s["ready"], s["slots"]), (True, False))
+            core._save("slots.json", {"slot-1": {"stage": "/x", "chat": "c"}})
+            self.assertTrue(status.status()["slots"])
+        s = (Path(__file__).parents[1] / "packaging/macos/menu/main.swift").read_text(encoding="utf-8")
+        self.assertIn("var noChats: Bool { ready == false || slots == false && text_only != true }", s)
+        self.assertEqual((s.count("if noChats {"), s.count("ready == false")), (2, 1))
+
+    def test_prompt_is_closed_even_when_stopped_early(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(core, "STATE", Path(d)), mock.patch.object(ax, "prompts", return_value={}), mock.patch.object(ax, "ask_trust"), \
+                mock.patch.object(ax, "host_app", return_value="終端機"), mock.patch.object(ax, "trusted", return_value=False), mock.patch.object(ax, "close_prompt") as closed, \
+                mock.patch("gemcue.card.settings_apps", return_value=[1]), mock.patch("gemcue.card.open_settings"), mock.patch("time.sleep", side_effect=SystemExit(143)):
+            with self.assertRaises(SystemExit):
+                cli.ask_permission(lambda m: None, 9)
+        closed.assert_called_once()
+
+    def test_prompt_is_found_by_its_window(self):
+        waiting, showing = (mock.Mock(**{"processIdentifier.return_value": n}) for n in (7, 8))
+        kit, quartz = mock.Mock(), mock.Mock()
+        kit.NSRunningApplication.runningApplicationsWithBundleIdentifier_.return_value = [waiting, showing]
+        quartz.CGWindowListCopyWindowInfo.return_value = [{"kCGWindowNumber": 1, "kCGWindowOwnerPID": 8}, {"kCGWindowNumber": 2, "kCGWindowOwnerPID": 99}]
+        with mock.patch.dict(sys.modules, {"AppKit": kit, "Quartz": quartz}):
+            self.assertEqual(ax.prompts(), {1: showing})
+            ax.close_prompt()
+        self.assertEqual((showing.forceTerminate.called, waiting.forceTerminate.called), (True, False))
+
+    def test_prompt_is_closed_only_when_it_is_ours_and_access_is_on(self):
+        from gemcue import card
+        for on, others, closes in ((True, {}, True), (False, {}, False), (True, {5: "別的 App 的"}, False)):
+            with tempfile.TemporaryDirectory() as d, mock.patch.object(core, "STATE", Path(d)), mock.patch.object(ax, "host_app", return_value="Terminal"), \
+                    mock.patch.object(ax, "ask_trust"), mock.patch.object(ax, "trusted", return_value=on), mock.patch.object(card, "settings_apps", return_value=[]), \
+                    mock.patch.object(card, "open_settings"), mock.patch.object(ax, "prompts", return_value=others), mock.patch.object(ax, "close_prompt") as closed:
+                cli.ask_permission(lambda m: None, 0)
+            self.assertEqual(closed.called, closes)
+
+
+class ConnectAgents(unittest.TestCase):
+    OTHER = 'model = "x"\n\n[mcp_servers.other]\ncommand = "a"\n'
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.home = Path(d.name).resolve()
+        for p in (mock.patch.object(Path, "home", return_value=self.home), mock.patch.dict(os.environ), mock.patch.object(cli, "_command", return_value="/usr/local/bin/gemcue")):
+            p.start(), self.addCleanup(p.stop)
+        os.environ.pop("CODEX_HOME", None), os.environ.pop("CLAUDE_CONFIG_DIR", None)
+        self.toml = self.home / ".codex/config.toml"
+
+    def run_it(self, *a):
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(cli.cmd_connect([*a, "--json"]), 0)
+        return json.loads(out.getvalue())
+
+    def test_only_agents_that_are_there(self):
+        self.assertEqual((len(self.run_it()["installed"]), (self.home / ".claude").exists(), self.toml.parent.exists()), (1, False, False))
+        (self.home / ".claude").mkdir()
+        self.assertEqual(len(self.run_it()["installed"]), 2)
+
+    def test_old_skill_is_updated(self):
+        self.run_it()
+        f = self.home / ".agents/skills/gemcue/SKILL.md"
+        f.write_text("舊版")
+        self.run_it()
+        self.assertEqual(f.read_text(encoding="utf-8"), cli.text_of("SKILL.md"))
+
+    def test_codex_round_trip_leaves_the_rest_alone(self):
+        import tomllib
+        self.toml.parent.mkdir()
+        self.toml.write_text(self.OTHER)
+        self.toml.chmod(0o600)
+        self.assertEqual(self.run_it()["codex"], "added")
+        got = tomllib.loads(self.toml.read_text())
+        self.assertEqual((got["model"], got["mcp_servers"]["gemcue"], sorted(got["mcp_servers"])), ("x", {"command": "/usr/local/bin/gemcue", "args": ["mcp"]}, ["gemcue", "other"]))
+        self.assertEqual(self.toml.stat().st_mode & 0o777, 0o600)
+        self.assertIsNone(self.run_it()["codex"])
+        self.assertEqual(self.run_it("--remove")["codex"], "removed")
+        self.assertEqual((self.toml.read_text(), self.toml.with_name("config.toml.before-gemcue").read_text()), (self.OTHER, self.OTHER))
+        self.assertFalse((self.home / ".agents/skills/gemcue").exists())
+
+    def test_settings_written_between_the_markers_survive(self):
+        import tomllib
+        self.toml.parent.mkdir()
+        self.toml.write_text(self.OTHER, encoding="utf-8")
+        self.run_it()
+        t = self.toml.read_text(encoding="utf-8").replace('model = "x"', 'model = "y"')
+        t = t.replace("# gemcue:end", 'startup_timeout_sec = 60\n[mcp_servers.gemcue.env]\nA = "1"\n# 我的註解\n[projects."/me/work"]\ntrust_level = "trusted"\n# gemcue:end\n[later]\nb = 1')
+        self.toml.write_text(t, encoding="utf-8")
+        with mock.patch.object(cli, "_command", return_value="/new/gemcue"):
+            self.assertEqual(self.run_it()["codex"], "updated")
+            self.assertIsNone(self.run_it()["codex"])
+        new = self.toml.read_text(encoding="utf-8")
+        self.assertEqual(new, t.replace("/usr/local/bin/gemcue", "/new/gemcue"))
+        self.assertEqual(tomllib.loads(new)["mcp_servers"]["gemcue"], {"command": "/new/gemcue", "args": ["mcp"], "startup_timeout_sec": 60, "env": {"A": "1"}})
+        self.assertEqual(self.run_it("--remove")["codex"], "removed")
+        left = self.toml.read_text(encoding="utf-8")
+        self.assertEqual(tomllib.loads(left), {"model": "y", "mcp_servers": {"other": {"command": "a"}}, "projects": {"/me/work": {"trust_level": "trusted"}}, "later": {"b": 1}})
+        self.assertEqual(("# 我的註解" in left, "gemcue" in left), (True, False))
+
+    def test_codex_config_is_left_alone_when_other_settings_would_change(self):
+        self.toml.parent.mkdir()
+        self.run_it()
+        old = self.toml.read_text(encoding="utf-8")
+        with mock.patch.object(cli, "_own_part", return_value=""), mock.patch.object(cli, "_others", side_effect=[{"a": 1}, {}]):
+            self.assertIn("codex_error", self.run_it("--remove"))
+        self.assertEqual(self.toml.read_text(encoding="utf-8"), old)
+
+    def test_edited_guides_are_saved_first(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(core, "STATE", Path(d) / "s"):
+            f = self.home / ".agents/skills/gemcue/SKILL.md"
+            self.assertNotIn("kept", self.run_it())
+            f.write_text("我改過的", encoding="utf-8")
+            (f.parent / "notes.md").write_text("筆記", encoding="utf-8")
+            kept = self.run_it()["kept"]
+            self.assertEqual(([Path(k).read_text(encoding="utf-8") for k in kept], f.read_text(encoding="utf-8")), (["我改過的"], cli.text_of("SKILL.md")))
+            core._save("connect.json", {**core._load("connect.json", {}), "skill": __import__("hashlib").sha256("上一版".encode()).hexdigest()})
+            f.write_text("上一版", encoding="utf-8")
+            self.assertNotIn("kept", self.run_it())
+            f.write_text("又改", encoding="utf-8")
+            self.assertEqual(len(self.run_it("--remove")["kept"]), 1)
+            self.assertEqual((f.exists(), (f.parent / "notes.md").is_file()), (False, True))
+
+    def test_claude_settings_folders_managed_by_orca(self):
+        (self.home / ".claude/skills").mkdir(parents=True)
+        own, orca = self.home / "own/skills", self.home / "Library/Application Support/orca/claude-profiles"
+        own.mkdir(parents=True)
+        for name, to in (("a", self.home / ".claude/skills"), ("b", own), ("c", None)):
+            (orca / name / "home").mkdir(parents=True)
+            if to:
+                (orca / name / "home/skills").symlink_to(to)
+        self.assertEqual(len(self.run_it()["installed"]), 3)
+        self.assertEqual(((own / "gemcue/SKILL.md").is_file(), (orca / "c/home/skills").exists()), (True, False))
+        self.run_it("--remove")
+        self.assertEqual((own.is_dir(), (own / "gemcue").exists()), (True, False))
+
+    def test_agents_installed_later_are_connected_unless_undone(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(core, "STATE", Path(d) / "s"):
+            self.assertEqual(self.run_it("--auto")["installed"], [])
+            self.run_it()
+            (self.home / ".claude").mkdir(), self.toml.parent.mkdir()
+            r = self.run_it("--auto")
+            self.assertEqual((len(r["installed"]), r["codex"]), (2, "added"))
+            self.run_it("--remove")
+            self.assertEqual((self.run_it("--auto")["installed"], "gemcue" in self.toml.read_text()), ([], False))
+
+    def test_undone_by_the_user_stays_undone_after_an_update(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(core, "STATE", Path(d) / "s"):
+            self.assertEqual(len(self.run_it("--setup")["installed"]), 1)
+            self.run_it("--remove")
+            self.assertEqual(self.run_it("--setup")["installed"], [])
+            self.assertEqual(len(self.run_it()["installed"]), 1)
+
+    def test_edited_guide_is_left_alone_unless_asked(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(core, "STATE", Path(d) / "s"):
+            f = self.home / ".agents/skills/gemcue/SKILL.md"
+            f.parent.mkdir(parents=True)
+            f.write_text("0.1.7 裝的", encoding="utf-8")
+            self.assertEqual(len(self.run_it("--setup")["kept"]), 1)
+            f.write_text("我改過的", encoding="utf-8")
+            for how in ("--auto", "--setup"):
+                r = self.run_it(how)
+                self.assertEqual((f.read_text(encoding="utf-8"), len(r["installed"]), "kept" in r), ("我改過的", 1, False))
+            self.assertEqual(len(self.run_it()["kept"]), 1)
+
+    def test_linked_skill_folder_is_not_followed(self):
+        mine = self.home / "code/gemcue-skill"
+        mine.mkdir(parents=True)
+        (mine / "SKILL.md").write_text("開發中", encoding="utf-8")
+        (self.home / ".claude/skills").mkdir(parents=True), (self.home / ".agents/skills").mkdir(parents=True)
+        (self.home / ".claude/skills/gemcue").symlink_to(mine)
+        self.run_it(), self.run_it("--remove")
+        self.assertEqual(((mine / "SKILL.md").read_text(encoding="utf-8"), (self.home / ".claude/skills/gemcue").is_symlink()), ("開發中", True))
+        (self.home / ".claude/skills/gemcue").unlink()
+        (self.home / ".claude/skills/gemcue").symlink_to(self.home / ".agents/skills/gemcue")
+        self.run_it(), self.run_it("--remove")
+        self.assertFalse((self.home / ".claude/skills/gemcue").is_symlink())
+
+    def test_one_bad_folder_does_not_stop_the_rest(self):
+        (self.home / ".claude/skills").mkdir(parents=True), self.toml.parent.mkdir()
+        (self.home / ".agents/skills").mkdir(parents=True)
+        (self.home / ".agents/skills").chmod(0o500)
+        self.addCleanup((self.home / ".agents/skills").chmod, 0o700)
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(cli.cmd_connect(["--json"]), 1)
+        r = json.loads(out.getvalue())
+        self.assertEqual((r["status"], len(r["skill_errors"]), len(r["installed"]), r["codex"]), ("error", 1, 1, "added"))
+
+    def test_broken_links_of_the_user_are_left_alone(self):
+        for t in (".claude/skills", ".agents/skills"):
+            (self.home / t).mkdir(parents=True)
+        mine = self.home / ".claude/skills/gemcue"
+        mine.symlink_to("/Volumes/not-mounted/gemcue")
+        self.run_it("--remove")
+        self.assertTrue(mine.is_symlink())
+        mine.unlink(), mine.symlink_to(self.home / ".agents/skills/gemcue")
+        self.run_it()
+        mine.parent.chmod(0o500)
+        self.addCleanup(mine.parent.chmod, 0o700)
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(cli.cmd_connect(["--remove", "--json"]), 1)
+        self.assertEqual(json.loads(out.getvalue())["skill_errors"], [str(mine)])
+
+    def test_codex_section_with_the_full_path_is_reported(self):
+        self.toml.parent.mkdir()
+        self.toml.write_text('[mcp_servers.gemcue]\ncommand = "/Applications/gemcue.app/Contents/MacOS/gemcue"\n')
+        self.assertIn("codex_error", self.run_it("--remove"))
+
+    def test_codex_section_without_markers_is_reported(self):
+        self.toml.parent.mkdir()
+        self.run_it()
+        text = "\n".join(x for x in self.toml.read_text().splitlines() if not x.startswith("#")) + "\n"
+        self.toml.write_text(text)
+        r = self.run_it("--remove")
+        self.assertEqual(("codex_error" in r, self.toml.read_text()), (True, text))
+
+    def test_codex_writing_at_the_same_time_is_not_lost(self):
+        import tomllib
+        self.toml.parent.mkdir()
+        self.toml.write_text(self.OTHER)
+        real, once = cli._others, []
+
+        def others(t):
+            if not once:
+                once.append(self.toml.write_text(self.OTHER.replace('"x"', '"剛選的"'), encoding="utf-8"))
+            return real(t)
+        with mock.patch.object(cli, "_others", others):
+            self.assertEqual(self.run_it()["codex"], "added")
+        got = tomllib.loads(self.toml.read_text(encoding="utf-8"))
+        self.assertEqual((got["model"], "gemcue" in got["mcp_servers"]), ("剛選的", True))
+
+    def test_older_copy_found_first_is_mentioned(self):
+        self.assertNotIn("other", self.run_it())
+        f = self.home / ".local/bin/gemcue"
+        f.parent.mkdir(parents=True), f.write_text("")
+        self.assertNotIn("other", self.run_it())
+        with mock.patch.object(sys, "executable", "/Applications/gemcue.app/Contents/MacOS/gemcue"):
+            self.assertIn("uv tool uninstall gemcue", self.run_it()["other"])
+            f.unlink(), f.symlink_to("/Applications/gemcue.app/Contents/MacOS/gemcue")
+            self.assertNotIn("other", self.run_it())
+
+    def test_own_or_broken_codex_config_is_not_touched(self):
+        self.toml.parent.mkdir()
+        for text in ('[mcp_servers.gemcue]\ncommand = "mine"\n', "這不是 [toml"):
+            self.toml.write_text(text)
+            for a in ((), ("--remove",)):
+                r = self.run_it(*a)
+                self.assertEqual((r["codex"], self.toml.read_text(), "codex_error" in r), (None, text, "toml" in text))
+
+    def test_installer_says_what_it_adds(self):
+        mac = Path(__file__).parents[1] / "packaging/macos"
+        self.assertIn('<welcome file="welcome.html"', (mac / "build.sh").read_text())
+        self.assertIn('gemcue(["connect", "--setup", "--json"]', (mac / "menu/main.swift").read_text())
+        for l, uninstall in (("zh-Hant", "移除 gemcue…"), ("en", "Uninstall gemcue…"), ("ja", "gemcue をアンインストール…")):
+            t = (mac / f"installer/{l}.lproj/welcome.html").read_text(encoding="utf-8")
+            self.assertIn(f'"{uninstall}"', (mac / "menu/main.swift").read_text(encoding="utf-8"))
+            for word in ("Claude Code", "Codex", uninstall):
+                self.assertIn(word, t)
 
 
 class NothingToChoose(unittest.TestCase):

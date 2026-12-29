@@ -29,6 +29,30 @@ install_name_tool -id @rpath/libpython3.13.dylib "$PY/lib/libpython3.13.dylib"
 clang -O2 -mmacosx-version-min=15.0 -I"$SRC/include/python3.13" launcher.c -L"$PY/lib" -lpython3.13 \
       -Wl,-rpath,@executable_path/../Resources/python/lib -o "$APP/Contents/MacOS/gemcue"
 swiftc -O -target arm64-apple-macos15.0 menu/main.swift -o "$APP/Contents/MacOS/gemcue-menu"
+UN="$APP/Contents/Resources/Uninstall gemcue.app"; mkdir -p "$UN/Contents/MacOS" "$UN/Contents/Resources"
+{ echo 'let removeScript = #"""'; grep -v '^#' uninstaller/remove.sh; echo '"""#'; } > "$OUT/script.swift"
+swiftc -O -D WITH_SCRIPT -target arm64-apple-macos15.0 uninstaller/main.swift "$OUT/script.swift" -o "$UN/Contents/MacOS/uninstall"; rm "$OUT/script.swift"
+for l in "zh-Hant:移除 gemcue" "en:Uninstall gemcue" "ja:gemcue をアンインストール"; do
+  mkdir "$UN/Contents/Resources/${l%%:*}.lproj"
+  printf '"CFBundleDisplayName" = "%s";\n"CFBundleName" = "%s";\n' "${l#*:}" "${l#*:}" > "$UN/Contents/Resources/${l%%:*}.lproj/InfoPlist.strings"
+done
+cat > "$UN/Contents/Info.plist" <<PL
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.shiyulab.gemcue.uninstaller</string>
+<key>CFBundleName</key><string>Uninstall gemcue</string>
+<key>CFBundleDisplayName</key><string>Uninstall gemcue</string>
+<key>LSHasLocalizedDisplayName</key><true/>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleExecutable</key><string>uninstall</string>
+<key>CFBundleIconFile</key><string>gemcue</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>$VER</string>
+<key>CFBundleVersion</key><string>$VER</string>
+<key>LSMinimumSystemVersion</key><string>15.0</string>
+</dict></plist>
+PL
 cp menu/icons/*.png "$APP/Contents/Resources/"
 cp THIRD-PARTY-LICENSES.txt "$ROOT/LICENSE" "$ROOT/NOTICE" "$APP/Contents/Resources/"
 for n in "Python 3.13" PyObjC OpenSSL SQLite Expat libffi XZ bzip2 mpdecimal libuuid; do
@@ -41,6 +65,7 @@ for f in 256:128x128@2x 256:256x256 512:256x256@2x 512:512x512 1024:512x512@2x; 
   sips -z ${f%%:*} ${f%%:*} icon/app-icon-1024.png --out "$S/icon_${f#*:}.png" >/dev/null
 done
 iconutil -c icns "$S" -o "$APP/Contents/Resources/gemcue.icns"; rm -rf "$S"
+cp "$APP/Contents/Resources/gemcue.icns" "$UN/Contents/Resources/"
 FILEICON=$OUT/file.icns; S=$OUT/file.iconset; mkdir -p "$S"
 for f in 16:16x16 32:16x16@2x 32:32x32 64:32x32@2x 128:128x128 256:128x128@2x 256:256x256 512:256x256@2x 512:512x512 1024:512x512@2x; do
   sips -z ${f%%:*} ${f%%:*} icon/gemcue-icon-1024.png --out "$S/icon_${f#*:}.png" >/dev/null
@@ -74,6 +99,7 @@ find "$PY" -type f \( -name '*.so' -o -name '*.dylib' \) -print0 | xargs -0 -P8 
   || { cat "$OUT/sign.log" >&2; exit 1; }
 rm -f "$OUT/sign.log"
 codesign -f -s "$ID" "${HARD[@]}" -i com.shiyulab.gemcue.menu "$APP/Contents/MacOS/gemcue-menu"
+codesign -f -s "$ID" "${HARD[@]}" "$UN"
 codesign -f -s "$ID" "${HARD[@]}" "$APP"
 codesign --verify --deep --strict "$APP"
 echo "built $APP ($VER) $(du -sh "$APP" | cut -f1)"
@@ -100,6 +126,7 @@ cat > "$OUT/dist.xml" <<X
 <?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
   <title>gemcue $VER</title>
+  <welcome file="welcome.html" mime-type="text/html"/>
   <conclusion file="conclusion.html" mime-type="text/html"/>
   <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
   <volume-check><allowed-os-versions><os-version min="15.0"/></allowed-os-versions></volume-check>
@@ -120,7 +147,7 @@ fi
 echo "built $PKG $(du -h "$PKG" | cut -f1)"
 
 D=$OUT/dmg; DMG=$OUT/gemcue-$VER.dmg
-mkdir "$D"; cp "$PKG" "$D/"; cp "$FILEICON" "$D/.VolumeIcon.icns"
+mkdir "$D"; cp "$PKG" "$D/"; ditto "$UN" "$D/Uninstall gemcue.app"; cp "$FILEICON" "$D/.VolumeIcon.icns"
 swift seticon.swift "$FILEICON" "$D/gemcue-$VER.pkg"
 hdiutil create -quiet -volname "gemcue $VER" -srcfolder "$D" -fs HFS+ -format UDRW "$OUT/rw.dmg"
 mkdir "$OUT/mnt"; hdiutil attach -quiet -nobrowse -noautoopen -mountpoint "$OUT/mnt" "$OUT/rw.dmg"

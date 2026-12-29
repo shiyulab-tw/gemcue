@@ -213,7 +213,7 @@ class Grab:
                 self.scroll(v)
             cs = self.cards()
             if self.ids is not None and [self.ui.ident(c) or "" for c in cs] != self.ids:
-                raise DeskError(T("捲動後對話裡的圖跟剛才數的不一樣，沒有取，不猜", "After scrolling, the images in the chat differ from the count; nothing fetched rather than guessing", "スクロール後の画像が先ほど数えたものと一致しないため、推測で進めず、取得していません"))
+                raise DeskError(T("捲動後，對話中的圖片與先前記錄的不符，未取回", "After scrolling, the images in the chat do not match those recorded earlier; nothing was fetched", "スクロール後、チャット内の画像が先に記録したものと一致しないため、取得しませんでした"))
             if k < len(cs) and self.frame(cs[k])[3] > 0:
                 return cs[k]
         raise DeskError(T("找不到這張圖的卡片，可能捲不進畫面", "Could not bring this image card into view", "この画像のカードを画面に表示できませんでした"))
@@ -320,9 +320,9 @@ class Grab:
             labels = [ui.label(i) for i in items]
             self.seen = {"items": labels, "selected": [ui.label(i) for i in ui.attr(m, "AXSelectedChildren") or []]}
             if any(w in x.lower() for x in labels for w in DELETE):
-                raise DeskError(T(f"Gemini 的圖片選單多了刪除類的項目，怕誤刪，沒有存。請使用者自己在 Gemini 存這張圖，並回報 gemcue：{sep_join(labels)}",
-                                  f"Gemini's image menu now has a delete item; stopped to avoid deleting by accident and saved nothing. Ask the user to save the image in Gemini and report it to gemcue: {sep_join(labels)}",
-                                  f"Gemini の画像メニューに削除の項目が増えています。誤って削除しないよう、保存せずに止めました。ユーザーに Gemini でこの画像を保存してもらい、gemcue に報告してください：{sep_join(labels)}"))
+                raise DeskError(T(f"Gemini 的圖片選單出現刪除相關的項目，為避免誤刪，沒有儲存。請使用者在 Gemini 儲存這張圖片，並將這個情況回報給 gemcue：{sep_join(labels)}",
+                                  f"Gemini's image menu includes an item related to deleting, so the image was not saved to avoid deleting it by accident. Ask the user to save the image in Gemini and report this problem to gemcue: {sep_join(labels)}",
+                                  f"Gemini の画像メニューに削除に関連する項目があります。誤って削除しないよう、保存しませんでした。ユーザーに Gemini でこの画像を保存してもらい、この状況を gemcue に報告してください：{sep_join(labels)}"))
             dl = [i for i, x in zip(items, labels) if x in DOWNLOAD]
             if len(dl) != 1:
                 raise DeskError(T(f"選單裡沒有唯一的「下載」：{sep_join(labels)}", f"The menu has no single Download item: {sep_join(labels)}", f"メニューの「ダウンロード」を 1 つに特定できません：{sep_join(labels)}"))
@@ -465,10 +465,10 @@ def away(queue, log):
             if not core._minimized(core.UI()):
                 return
         if time.monotonic() >= end:
-            raise Busy(T(f"Gemini 的視窗縮著或隱藏，等了 {int(queue)} 秒使用者一直在用電腦，沒有取圖。之後再跑一次 gemcue fetch", f"Gemini's window is minimized or hidden. Waited {int(queue)} seconds but the user kept using the computer; no images fetched. Run gemcue fetch again later",
+            raise Busy(T(f"Gemini 的視窗縮到最小或已隱藏，等了 {int(queue)} 秒使用者一直在用電腦，還沒存圖。之後再跑一次 gemcue fetch", f"Gemini's window is minimized or hidden. Waited {int(queue)} seconds but the user kept using the computer; no images fetched. Run gemcue fetch again later",
                          f"Gemini のウインドウが最小化または非表示です。{int(queue)} 秒待ちましたが、ユーザーがパソコンを使い続けていたため、画像を取得していません。後でもう一度 gemcue fetch を実行してください"))
         if not said:
-            log(T(f"Gemini 的視窗縮著或隱藏，等使用者 {RESTORE_IDLE} 秒沒動再暫時叫出來存圖", f"Gemini's window is minimized or hidden; waiting until the user is idle for {RESTORE_IDLE} seconds to show it and save the images",
+            log(T(f"Gemini 的視窗縮到最小或已隱藏，等使用者 {RESTORE_IDLE} 秒沒動鍵盤滑鼠再暫時叫出來存圖", f"Gemini's window is minimized or hidden; waiting until the user has been idle for {RESTORE_IDLE} seconds to show it and save the images",
                   f"Gemini のウインドウが最小化または非表示です。操作が {RESTORE_IDLE} 秒止まったら、一時的に表示して画像を保存します"))
             said = True
         time.sleep(1)
@@ -504,7 +504,7 @@ def fetch(jid=None, dest=None, queue=600, log=lambda m: None, grab=Grab, idle=No
     st = core.find_job(jid)
     jid = st["id"]
     if st["pending"]:
-        raise UsageError(T(f"{jid} 還沒收回結果，先用 gemcue wait --job {jid}", f"{jid} has not been collected yet; use gemcue wait --job {jid} first", f"{jid} はまだ受け取っていません。先に gemcue wait --job {jid} を使ってください"))
+        raise UsageError(T(f"{jid} 還沒取回結果，先用 gemcue wait --job {jid}", f"{jid} has not been collected yet; use gemcue wait --job {jid} first", f"{jid} の結果をまだ受け取っていません。先に gemcue wait --job {jid} を使ってください"))
     if st.get("attachments") is None and st.get("media_before") is not None:
         away(queue, log)
         now = core._media_after(st, show=True)
@@ -526,7 +526,7 @@ def fetch(jid=None, dest=None, queue=600, log=lambda m: None, grab=Grab, idle=No
         away(max(1.0, deadline - time.monotonic()), log)
         with core.lock(max(1.0, deadline - time.monotonic())), shown(log) as ui:
             if not _same(core.load_job(jid) or {}, st):
-                raise Busy(T(f"{jid} 在等的時候被接續或改動了，沒有取。等它收回後再跑一次", f"{jid} was continued or changed while waiting; nothing fetched. Run again after it is collected", f"待っている間に {jid} が続行または変更されたため、取得していません。受け取った後にもう一度実行してください"))
+                raise Busy(T(f"{jid} 在等的時候被接續或改動了，沒有取。等它取回後再跑一次", f"{jid} was continued or changed while waiting; nothing fetched. Run again after it is collected", f"待っている間に {jid} が再開または変更されたため、結果を受け取りませんでした。結果を受け取った後にもう一度実行してください"))
             total = expected_total(st)
             if total is None:
                 raise DeskError(T("同一個對話後面還有別件，張數不知道，分不出哪幾張是這一件的，沒有取", "A later job uses the same chat and its image count is unknown, so this job's images cannot be told apart; nothing fetched", "同じチャットに後続のジョブがあり、画像の数が分からず、どれがこのジョブの画像か判別できないため、取得していません"))
@@ -542,8 +542,8 @@ def fetch(jid=None, dest=None, queue=600, log=lambda m: None, grab=Grab, idle=No
                     break
                 time.sleep(1)
             if p is None:
-                raise DeskError(T("對話裡的圖跟記錄的張數對不起來（可能被刪掉、還沒載入，或後面又多了），沒有取，不猜", "The images in the chat do not match the recorded counts (deleted, not loaded, or added later); nothing fetched rather than guessing",
-                                  "チャットの画像が記録した数と一致しません（削除された、読み込み前、または後から増えた可能性があります）。推測で進めず、取得していません"))
+                raise DeskError(T("對話中的圖片數量與紀錄不符（可能已刪除、尚未載入，或之後又增加），未取回", "The number of images in the chat does not match the record (some may have been deleted, not loaded yet, or added later); nothing was fetched",
+                                  "チャット内の画像の数が記録と一致しません（削除された、まだ読み込まれていない、または後から増えた可能性があります）。取得しませんでした"))
             att["stuck"] = sum(n - 1 for _, n, _ in p)
             hashes = {digest(v["path"]): k for k, v in got.items()}
             need = [IDLE]

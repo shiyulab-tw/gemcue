@@ -21,6 +21,7 @@ LOOK = 20
 STALL = 600
 QUEUE = 900
 KEEP = 30 * 86400
+KEEP_FILES = 1
 EFFORTS = ("low", "medium", "high")
 TIERS = ("fastest", "strongest")
 KINDS = {
@@ -63,7 +64,7 @@ def _load(name, default):
 def sandboxed(e):
     if e.errno != errno.EPERM or not str(e.filename or "").startswith((str(STATE), str(files.ROOT))):
         return None
-    return Sandboxed(T("這個指令在 agent 的沙盒裡執行，讀寫不到 gemcue 的資料夾。先問使用者能不能在沙盒外執行同一個指令，或改接 MCP：gemcue mcp --print-config",
+    return Sandboxed(T("這個指令在 agent 的沙盒裡執行，無法讀寫 gemcue 的資料夾。先問使用者能不能在沙盒外執行同一個指令，或改接 MCP：gemcue mcp --print-config",
                        "This command ran inside the agent's sandbox, which blocks gemcue's own folder. Ask the user whether the same command may run outside the sandbox, or connect over MCP: gemcue mcp --print-config",
                        "このコマンドはエージェントのサンドボックス内で実行されたため、gemcue のフォルダを読み書きできません。サンドボックスの外で同じコマンドを実行してよいかユーザーに確認するか、MCP で接続してください：gemcue mcp --print-config"))
 
@@ -240,7 +241,7 @@ def _open_menu(ui: UI):
     if not sel:
         return [], None
     if _minimized(ui):
-        raise NeedWindow(T("Gemini 視窗縮在 Dock 或隱藏著，要叫出來才能開模型選單", "Gemini's window is minimized or hidden; it must be shown to open the model menu", "Gemini のウインドウが最小化または非表示になっています。モデルメニューを開くには表示する必要があります"))
+        raise NeedWindow(T("Gemini 視窗縮到最小或已隱藏，要叫出來才能開模型選單", "Gemini's window is minimized or hidden; it must be shown to open the model menu", "Gemini のウインドウが最小化または非表示になっています。モデルメニューを開くには表示する必要があります"))
     from .ax import QUICK_RETRY
     new = None
     for _ in range(4):
@@ -339,6 +340,15 @@ def set_limit(how):
     _save("config.json", {**config(), "limit": how})
 
 
+def keep_files():
+    n = config().get("keep_files")
+    return n if type(n) is int and 1 <= n <= 30 else KEEP_FILES
+
+
+def set_keep_files(days):
+    _save("config.json", {**config(), "keep_files": days})
+
+
 def set_lang(how):
     from . import errors
     c = config()
@@ -379,7 +389,7 @@ def project_config(start=None):
             try:
                 c = tomllib.loads(f.read_text(encoding="utf-8"))
             except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
-                raise UsageError(T(f"{f} 讀不懂：{e}", f"Cannot read {f}: {e}", f"{f} を読み取れません：{e}")) from e
+                raise UsageError(T(f"無法解析 {f}：{e}", f"Cannot parse {f}: {e}", f"{f} を解析できません：{e}")) from e
             bad = sorted(set(c) - {"mode", "model", "effort", "folder"})
             if bad:
                 raise UsageError(T(f"{f} 有不認得的設定：{'、'.join(bad)}。可以寫 mode、model、effort、folder", f"{f} has unknown keys: {', '.join(bad)}. Allowed: mode, model, effort, folder",
@@ -390,6 +400,9 @@ def project_config(start=None):
                 raise UsageError(T(f"{f} 的 effort 只能是 {'、'.join(EFFORTS)}", f"effort in {f} must be one of: {', '.join(EFFORTS)}", f"{f} の effort は {'、'.join(EFFORTS)} のいずれかにしてください"))
             if c.get("folder"):
                 c["folder"] = str((p / c["folder"]).resolve())
+                if not Path(c["folder"]).is_relative_to(p):
+                    raise UsageError(T(f"{f} 中的 folder 設定必須位於專案資料夾內。若要附上其他資料夾，請用 --folder 指定", f"The folder setting in {f} must be inside the project folder. To attach another folder, use --folder",
+                                       f"{f} の folder には、プロジェクトフォルダ内のフォルダを指定してください。ほかのフォルダを添付する場合は --folder で指定してください"))
             return c, f
         if p == home:
             break
@@ -436,6 +449,8 @@ def settle(kind, mode, model, effort, has_folder, has_attachments, start=None):
                            f"No {', '.join(missing)} given, and neither this project nor this machine has a default. Ask the user whether to use Task or Chat, which model and which thinking level, "
                            f"then pass --mode, --model, --effort (or --for); put the usual choice in the project's {PROJECT}, or set it for this machine with gemcue config default",
                            f"{'、'.join(missing)} の指定がなく、このプロジェクトにもこのマシンにも既定がありません。タスク（task）とチャット（chat）のどちらを使うか、モデル、思考レベルをユーザーに確認し、--mode、--model、--effort（または --for）で指定してください。よく使う組み合わせは、プロジェクトの {PROJECT} に書くか、gemcue config default でこのマシンの既定にできます"))
+    if folder:
+        used.append(T(f"附上資料夾 {folder}", f"attaches folder {folder}", f"フォルダ {folder} を添付"))
     return {"mode": m, "folder": folder, "model": mdl, "effort": eff, "source": sep().join(dict.fromkeys(u for u in used if u)) or kd}
 
 
@@ -509,7 +524,7 @@ def select_model(ui: UI, want, spent=None, look=False):
         if want in TIERS:
             best, chosen = tier(labels, want), tier([x for x in labels if _key(x) not in gone], want)
             if best is not None and chosen is None:
-                raise UsageLimit(T(f"能用的模型現在都不能用，沒有送出。Gemini 寫著：「{gone[_key(best)]}」", f"None of the usable models are available right now; not sent. Gemini says: \"{gone[_key(best)]}\"",
+                raise UsageLimit(T(f"能用的模型現在都不能用，沒有送出。Gemini 顯示：「{gone[_key(best)]}」", f"None of the usable models are available right now; not sent. Gemini says: \"{gone[_key(best)]}\"",
                                    f"使えるモデルが現在すべて利用できないため、送信していません。Gemini の表示：「{gone[_key(best)]}」"))
             if chosen != best and config().get("limit") == "ask":
                 raise UsageLimit(T(f"「{_key(best)}」現在不能用，照使用者的設定先不送。Gemini 寫著：「{gone[_key(best)]}」。請問使用者要等，還是改用「{_key(chosen)}」",
@@ -588,7 +603,7 @@ def _selected(ui: UI, opts):
 
 
 def _used_up(key, why):
-    return UsageLimit(T(f"「{key}」現在不能用，沒有送出。Gemini 寫著：「{why}」", f"\"{key}\" is not available right now; not sent. Gemini says: \"{why}\"",
+    return UsageLimit(T(f"「{key}」現在不能用，沒有送出。Gemini 顯示：「{why}」", f"\"{key}\" is not available right now; not sent. Gemini says: \"{why}\"",
                         f"「{key}」は現在利用できないため、送信していません。Gemini の表示：「{why}」"))
 
 
@@ -1194,9 +1209,12 @@ def save_job(st):
 
 
 def expire():
+    files_too_old, held = keep_files() * 86400, {s.get("job") for s in slots().values()}
     for j in jobs():
-        if not j["pending"] and time.time() - j.get("touched", j["started"]) > KEEP:
-            if any(s.get("job") == j["id"] for s in slots().values()):
+        age = time.time() - j.get("touched", j["started"])
+        only_here = j.get("orphaned") or j.get("unapplied")
+        if not j["pending"] and age > (KEEP if only_here else min(files_too_old, KEEP)):
+            if j["id"] in held:
                 try:
                     with lock(timeout=1):
                         if (load_job(j["id"]) or {}).get("pending", True):
@@ -1204,7 +1222,10 @@ def expire():
                         _empty_slot(j["id"])
                 except Busy:
                     continue
-            _drop(j["id"])
+            if age > KEEP:
+                _drop(j["id"])
+            else:
+                shutil.rmtree(_stash(j["id"]), ignore_errors=True)
 
 
 def jobs():
@@ -1245,7 +1266,7 @@ def _busy(slot):
 
 
 def describe(j):
-    return (T(f"{j['id']}（{'還沒收回' if j['pending'] else '做完了，還沒拿' if j.get('orphaned') else '已收回'}，{time.strftime('%m-%d %H:%M', time.localtime(j['started']))}，"
+    return (T(f"{j['id']}（{'還沒取回' if j['pending'] else '做完了，還沒拿' if j.get('orphaned') else '已取回'}，{time.strftime('%m-%d %H:%M', time.localtime(j['started']))}，"
             f"{j.get('folder') or '純文字'}，從 {j['cwd']} 送出）", f"{j['id']} ({'not collected' if j['pending'] else 'finished, not picked up' if j.get('orphaned') else 'collected'}, {time.strftime('%m-%d %H:%M', time.localtime(j['started']))}, {j.get('folder') or 'text only'}, sent from {j['cwd']})",
               f"{j['id']}（{'未受け取り' if j['pending'] else '完了、未受け取り' if j.get('orphaned') else '受け取り済み'}、{time.strftime('%m-%d %H:%M', time.localtime(j['started']))}、{j.get('folder') or 'テキストのみ'}、{j['cwd']} から送信）"))
 
@@ -1264,7 +1285,7 @@ def find_job(jid=None, pending=False):
         raise UsageError(T("不只一件，請用 --job 指定：", "More than one job; pick one with --job: ", "複数あります。--job で指定してください：") + sep().join(describe(j) for j in (mine or have)[:8]))
     if not (mine or have):
         if pending:
-            raise NothingPending(T("沒有還沒收回的件。剛才那件如果是送件途中被中斷，就是沒有送出，可以重送", "No job is waiting to be collected. If a send was just interrupted, it was not sent; you can send it again", "受け取り待ちのジョブはありません。直前の送信が中断された場合は送信されていないため、もう一度送って構いません"))
+            raise NothingPending(T("沒有還沒取回的件。剛才那件如果是送件途中被中斷，就是沒有送出，可以重送", "No job is waiting to be collected. If sending was just interrupted, the job was not sent; you can send it again", "受け取り待ちのジョブはありません。直前の送信が中断された場合は送信されていないため、もう一度送って構いません"))
         raise UsageError(T("沒有可以接續的上一件", "No earlier job to continue", "続けられる前のジョブがありません"))
     return (mine or have)[0]
 
@@ -1272,8 +1293,8 @@ def find_job(jid=None, pending=False):
 def read(jid=None):
     st = find_job(jid)
     if st["pending"]:
-        raise UsageError(T(f"{st['id']} 還沒收回結果，用 gemcue wait --job {st['id']}", f"{st['id']} has not been collected yet; use gemcue wait --job {st['id']}",
-                           f"{st['id']} はまだ受け取っていません。gemcue wait --job {st['id']} を使ってください"))
+        raise UsageError(T(f"{st['id']} 還沒取回結果，用 gemcue wait --job {st['id']}", f"{st['id']} has not been collected yet; use gemcue wait --job {st['id']}",
+                           f"{st['id']} の結果をまだ受け取っていません。gemcue wait --job {st['id']} を使ってください"))
     if "reply" not in st:
         raise UsageError(T(f"{st['id']} 沒有存回覆（這一件是舊版送的）", f"{st['id']} has no saved reply (sent by an older version)", f"{st['id']} の応答は保存されていません（古いバージョンで送ったジョブです）"))
     res = {"status": "ok", "job": st["id"], "mode": "task" if st.get("folder") else "chat", "reply": st["reply"],
@@ -1503,8 +1524,8 @@ def release(project=None):
     mine = [(n, s) for n, s in have.items() if s.get("owner") and not s.get("retired") and (_gone(s["owner"]) if project is None else s["owner"] == _owner(project))]
     busy = [s for _, s in mine if _busy(s)]
     if project is not None and busy:
-        raise Busy(T("這個專案還有件沒收回，先用 gemcue wait 收回或 gemcue clean --job 件號 放棄：", "This project still has jobs to collect; use gemcue wait, or give them up with gemcue clean --job ID: ",
-                     "このプロジェクトには、まだ受け取っていないジョブがあります。先に gemcue wait で受け取るか、gemcue clean --job ID で取りやめてください：") + sep().join(s["job"] for s in busy))
+        raise Busy(T("這個專案還有件沒取回，先用 gemcue wait 取回或 gemcue clean --job 件號 放棄：", "This project still has jobs to collect; use gemcue wait, or discard them with gemcue clean --job ID: ",
+                     "このプロジェクトには、まだ結果を受け取っていないジョブがあります。先に gemcue wait で受け取るか、gemcue clean --job ID で破棄してください：") + sep().join(s["job"] for s in busy))
     out = [n for n, s in mine if not _busy(s)]
     for n in out:
         _set_slot(n, owner=None)
@@ -1530,10 +1551,10 @@ def _free_slots(st):
         if pool:
             owners = [load_job(s["job"]) for _, s in pool]
             if not any(_alive(j["pid"]) for j in owners if j):
-                raise Stuck(T("這條線的專屬對話被沒收回的件占著：", "This line's reserved chat is held by a job nobody collected: ", "このプロジェクトの専用チャットは、受け取っていないジョブが使用中です：") + sep().join(describe(j) for j in owners if j) +
-                            T("。用 gemcue wait --job 件號 收回，或用 gemcue clean --job 件號 放棄", ". Collect it with gemcue wait --job ID, or give it up with gemcue clean --job ID",
-                              "。gemcue wait --job ID で受け取るか、gemcue clean --job ID で取りやめてください"))
-            raise Busy(T("這條線的專屬對話正在做上一件" if mine else "還沒分出去的固定對話都有工作在跑", "This line's reserved chat is busy with the previous job" if mine else "All unassigned reserved chats have jobs running",
+                raise Stuck(T("這條線的專屬對話被沒取回的件占著：", "This project's reserved chat is in use by a job whose result has not been collected: ", "このプロジェクトの専用チャットは、結果を受け取っていないジョブが使用中です：") + sep().join(describe(j) for j in owners if j) +
+                            T("。用 gemcue wait --job 件號 取回，或用 gemcue clean --job 件號 放棄", ". Collect it with gemcue wait --job ID, or discard it with gemcue clean --job ID",
+                              "。gemcue wait --job ID で受け取るか、gemcue clean --job ID で破棄してください"))
+            raise Busy(T("這條線的專屬對話正在做上一件" if mine else "還沒分出去的固定對話都有工作在跑", "This project's reserved chat is busy with the previous job" if mine else "All unassigned reserved chats have jobs running",
                          "このプロジェクトの専用チャットは前のジョブを実行中です" if mine else "未割り当ての専用チャットは、すべてジョブを実行中です"))
         off = len(have) - len(usable)
         n = len(have) + (0 if off else 1)
@@ -1575,7 +1596,7 @@ def _take_slot(ui, st, log=None):
     if not found:
         raise NotReady(T("固定對話在 Gemini 裡找不到了，可能被刪掉。請執行 gemcue init --when-idle（電腦閒置時自己完成），或請使用者在電腦前執行 gemcue init", "The reserved chats are gone from Gemini, perhaps deleted. Run gemcue init --when-idle (finishes on its own while the computer is idle), or ask the user to run gemcue init at the computer",
                          "専用チャットが Gemini に見つかりません。削除された可能性があります。gemcue init --when-idle（操作がない間に自動で完了）を実行するか、ユーザーにパソコンの前で gemcue init を実行してもらってください"))
-    raise Busy(T("這條線的專屬對話裡 Gemini 還在做別的事", "Gemini is still working on something else in this line's reserved chat", "このプロジェクトの専用チャットで、Gemini が別の作業をしています"))
+    raise Busy(T("這條線的專屬對話裡 Gemini 還在做別的事", "Gemini is still working on something else in this project's reserved chat", "このプロジェクトの専用チャットで、Gemini が別の作業をしています"))
 
 
 def _reap(slot):
@@ -1865,6 +1886,7 @@ def _collect(st, res, src=None):
     stage, folder = Path(src or st["stage"]), Path(st["folder"])
     r, st["before"], st["ours"] = files.copy_back(stage, folder, st["before"], st["apply"], st.get("ours"), st["source"], _backup(st["id"]))
     res.update(folder=str(folder), stage=str(stage), **r)
+    st["unapplied"] = bool(r["not_applied"] or r["conflicts"] or r["blocked"])
     if r["modified"]:
         res["backup"] = str(_backup(st["id"]))
 
@@ -1937,14 +1959,14 @@ def _blank(st, res):
 def _media_code(st, res):
     if st.get("failed"):
         res.update(status="failed", reason="gemini_failed", error=T(
-            "Gemini 這一輪出錯中斷，沒有完成，它寫的原因在 reply。這是 Gemini 那邊的狀況，照原本的內容重新送一次。已經放回的檔案可能只寫到一半。連續兩次都這樣就停下來告訴使用者",
+            "Gemini 這一輪出錯中斷，沒有完成，顯示的原因在 reply。這是 Gemini 那邊的狀況，照原本的內容重新送一次。已經放回的檔案可能只寫到一半。連續兩次都這樣就停下來告訴使用者",
             "Gemini failed partway through and did not finish; its message is in reply. The problem is on Gemini's side, so send the same job again. Any files already copied back may be incomplete. If it happens twice in a row, stop and tell the user",
             "Gemini が途中でエラーになり、完了していません。Gemini が表示した内容は reply にあります。Gemini 側の問題なので、同じ内容でもう一度送信してください。戻されたファイルは書きかけの可能性があります。2 回続いたら中止し、ユーザーに伝えてください"))
         return Refused.code
     code = _left_code(st, res)
     if code == 0 and _blank(st, res):
         res.update(status="empty", reason="empty_reply", error=T(
-            f"Gemini 回了空白，沒有文字，也沒有圖或檔案，不要當成做完了。可以在同一個對話請它再做一次：gemcue -c --job {st['id']} -p \"剛才沒有收到內容，請再做一次\"。再問會多用使用者的額度，除非他說過可以，先問他",
+            f"Gemini 回了空白，沒有文字，也沒有圖或檔案，不要當成做完了。可以在同一個對話請它再做一次：gemcue -c --job {st['id']} -p \"剛才沒有收到內容，請再做一次\"。再問會多用使用者的額度，除非他說過可以，否則先問他",
             f"Gemini returned an empty reply: no text, image or file, so do not treat the job as done. You can ask again in the same chat: gemcue -c --job {st['id']} -p \"Nothing came through. Please try again\". Asking again uses more of the user's quota, so check with the user unless they already said to",
             f"Gemini の応答が空でした。テキストも画像もファイルもないため、完了として扱わないでください。同じチャットでもう一度頼めます：gemcue -c --job {st['id']} -p \"内容が届きませんでした。もう一度お願いします\"。利用枠をもう一度使うため、ユーザーの指示がなければ先に確認してください"))
         return Refused.code
@@ -1991,8 +2013,8 @@ def _left_code(st, res):
                      f"{stuck} of them are merged into one card with the first image of the same reply and cannot be fetched; ask the user to save them from this job's chat in Gemini",
                      f"そのうち {stuck} 枚は同じ応答の最初の画像と 1 枚のカードにまとまっていて取得できません。ユーザーに Gemini でこのジョブのチャットから保存してもらってください"))
     if unseen:
-        how.append(T(f"Gemini 的視窗縮著或隱藏，圖還沒畫出來。用 gemcue fetch {st['id']} 存成檔案，它會等使用者 20 秒沒動，暫時叫出視窗，存完放回原樣",
-                     f"Gemini's window is minimized or hidden, so the images are not drawn yet. Save them with gemcue fetch {st['id']}; it waits until the user is idle for 20 seconds, shows the window briefly, then puts it back",
+        how.append(T(f"Gemini 的視窗縮到最小或已隱藏，圖片還沒載入顯示。用 gemcue fetch {st['id']} 存成檔案，它會等使用者 20 秒沒動鍵盤滑鼠，暫時叫出視窗，存完放回原樣",
+                     f"Gemini's window is minimized or hidden, so the images are not drawn yet. Save them with gemcue fetch {st['id']}; it waits until the user has been idle for 20 seconds, shows the window briefly, then puts it back",
                      f"Gemini のウインドウが最小化または非表示のため、画像がまだ表示されていません。gemcue fetch {st['id']} で保存できます。操作が 20 秒止まるのを待って一時的に表示し、終わると元に戻します"))
     elif left.get("images", 0) is None or left.get("files") or left.get("audio"):
         how.append(T("數不到張數的生圖、檔案與音訊還不能自動取回，請使用者在 Gemini 打開這件的對話，在上面按右鍵存下來",
@@ -2020,8 +2042,8 @@ def _run(hold, prompt=None, folder=None, model=None, effort=None, timeout=None, 
         elif attachments:
             raise UsageError(T("那一件是純文字對話，不能加圖片或影音。請開新的一件", "That job is a text chat; images and media cannot be added. Start a new job", "そのジョブはテキストだけのチャットのため、画像・音声・動画は追加できません。新しいジョブとして送ってください"))
         if prompt and st["pending"]:
-            raise Busy(T(f"{st['id']} 還沒收回結果。先跑 gemcue wait --job {st['id']}", f"{st['id']} has not been collected yet. Run gemcue wait --job {st['id']} first",
-                         f"{st['id']} はまだ受け取っていません。先に gemcue wait --job {st['id']} を実行してください"))
+            raise Busy(T(f"{st['id']} 還沒取回結果。先跑 gemcue wait --job {st['id']}", f"{st['id']} has not been collected yet. Run gemcue wait --job {st['id']} first",
+                         f"{st['id']} の結果をまだ受け取っていません。先に gemcue wait --job {st['id']} を実行してください"))
         if apply is not None:
             st["apply"] = apply
         elif kind == "edit":
@@ -2093,7 +2115,7 @@ def _run(hold, prompt=None, folder=None, model=None, effort=None, timeout=None, 
     elif not st["pending"]:
         if not task:
             if "reply" not in st:
-                raise UsageError(T(f"{st['id']} 已經收回結果了，這一件沒有存回覆", f"{st['id']} was already collected and has no saved reply", f"{st['id']} は受け取り済みで、応答は保存されていません"))
+                raise UsageError(T(f"{st['id']} 已經取回結果了，這一件沒有存回覆", f"{st['id']} was already collected and has no saved reply", f"{st['id']} は結果を受け取り済みのため、応答は保存されていません"))
             res.update(reply=st["reply"], model=st.get("model_used"))
             return res, _media_code(st, res)
         here = slots().get(st["slot"], {}).get("job") == st["id"]

@@ -19,7 +19,7 @@ SKIP = (".git", ".hg", ".svn", "node_modules", ".venv", "venv", "__pycache__", "
 SECRETS = (".env", ".env.*", ".envrc", "*.pem", "*.key", "*.p8", "*.p12", "*.pfx", "*.ppk", "*.keystore", "*.jks",
            "*.kdbx", "*.mobileprovision", "id_rsa*", "id_dsa*", "id_ed25519*", "id_ecdsa*", ".netrc", ".npmrc", ".pypirc",
            ".pgpass", ".htpasswd", ".git-credentials", "credentials", "credentials.json", "service-account*.json",
-           "secrets.*", "*.tfstate", "*.tfstate.*", "*.tfvars",
+           "secrets.*", "*.tfstate", "*.tfstate.*", "*.tfvars", ".dev.vars", "*.ovpn", "kubeconfig", "*-adminsdk-*.json", "local.settings.json",
            ".aws", ".ssh", ".gnupg", ".kube", ".docker")
 SECRETS_OK = (".env.example", ".env.sample", ".env.template")
 AGENT_FILES = ("claude.md", "claude.local.md", "agents.md", "agents.override.md", "gemini.md", "skill.md")
@@ -55,6 +55,9 @@ def risky(rel):
 def prepare(stage: Path):
     if stage.is_symlink():
         raise UsageError(T(f"{stage} 是符號連結，不能當中轉資料夾", f"{stage} is a symbolic link and cannot be used as a staging folder", f"{stage} はシンボリックリンクのため、中継フォルダとして使えません"))
+    if stage == ROOT and (stage / ".git").exists():
+        raise UsageError(T(f"{stage} 是 git 專案，與 gemcue 存放檔案複本的位置相同。請將專案移至其他位置再試", f"{stage} is a Git repository, in the same location where gemcue keeps its file copies. Move the repository to another location and try again",
+                           f"{stage} は Git プロジェクトで、gemcue がファイルのコピーを保存する場所と同じです。プロジェクトを別の場所に移してから、もう一度実行してください"))
     stage.mkdir(mode=0o700, exist_ok=True)
     stage.chmod(0o700)
 

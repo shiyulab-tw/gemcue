@@ -2,6 +2,26 @@
 
 All notable changes to gemcue are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.8]
+
+### Added
+
+- `gemcue connect` sets up the AI agents on this Mac to use gemcue in every new chat. It installs the skill for Claude Code, GitHub Copilot, Antigravity, Cursor and opencode, and adds gemcue to Codex, which needs MCP because of its sandbox. The Codex config is backed up first. `gemcue connect --remove` undoes it.
+- The installer version runs this at the end of setup, and again after each install, so installed skills stay up to date. Claude Code and Codex are also connected when you install them later. If Orca keeps separate Claude settings, the skill is added there too. The installer's first page says what gemcue adds to your Mac. If you undo it or edit the skill yourself, later updates leave that alone.
+- Uninstall gemcue from the right-click menu, or with the Uninstall gemcue app in the disk image. It removes the app, the command, and what gemcue added to your AI agents, and moves its temporary files to the Trash. Records, backups and chats in Gemini stay, and anything gemcue did not create is left alone.
+
+### Changed
+
+- Temporary copies of your files are kept for 1 day instead of 30. Use `gemcue config --keep-files DAYS` to keep them for up to 30 days. Records, backups, uncollected results and files not written back are still kept for 30 days.
+- `folder` in `.gemcue.toml` must be inside the project, and the job's first line shows which folder is attached. Before, a project you downloaded could name any folder on your Mac.
+- More kinds of key files are left out of jobs.
+- Messages, the agent guide and the README were reviewed again in all three languages. The README also says how much memory gemcue uses.
+
+### Fixed
+
+- When permission is turned on during setup, the macOS permission prompt closes by itself.
+- If an older gemcue installed with uv is still on the Mac, setup and `gemcue doctor` say so, because Terminal uses that one first.
+
 ## [0.1.7]
 
 ### Fixed

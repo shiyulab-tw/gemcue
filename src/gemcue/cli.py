@@ -1,7 +1,9 @@
 import argparse
 import json
 import os
+import re
 import sys
+import time
 from importlib.resources import files as pkg
 from pathlib import Path
 
@@ -19,12 +21,12 @@ EPILOG = T("""範例：
   gemcue --folder ./專案 --dry-run    只列出會送出哪些檔案，不送
   gemcue init          安裝後做一次。使用者不在時加 --when-idle，閒置時自己完成
   gemcue wait --job 件號    等待途中被中斷，接回來繼續等
-  gemcue read 件號      再拿一次已經收回的回覆，不碰 Gemini
+  gemcue read 件號      再拿一次已經取回的回覆，不碰 Gemini
   gemcue fetch 件號     把回覆裡的生圖存成檔案（結束碼 7 時用）
   gemcue jobs          列出每一件的件號與狀態
   gemcue models        這個帳號可以選的模型
   gemcue config        各種工作預設用的模型與思考程度
-  gemcue clean         清掉已經收回結果的複本；加 --job 件號 放棄某一件
+  gemcue clean         清掉已經取回結果的複本；加 --job 件號 放棄某一件
   gemcue status        有沒有在跑、有沒有暫停
   gemcue pause         暫停送件；gemcue resume 恢復，由使用者自己決定
   gemcue release       把這個專案專用的對話讓給別的專案；--list 看各分給誰
@@ -52,7 +54,7 @@ EPILOG = T("""範例：
   gemcue jobs          list every job with its ID and status
   gemcue models        models this account can choose
   gemcue config        default model and thinking level for each job type
-  gemcue clean         remove collected copies; --job ID gives up one job
+  gemcue clean         remove collected copies; --job ID discards one job
   gemcue status        whether anything is running or paused
   gemcue pause         stop new jobs; gemcue resume allows them again (the user decides)
   gemcue release       give this project's reserved chats to other projects; --list shows who has which
@@ -81,7 +83,7 @@ Full rules: gemcue guide""",
   gemcue jobs          各ジョブの ID と状態を一覧表示
   gemcue models        このアカウントで選べるモデル
   gemcue config        作業の種類ごとの既定のモデルと思考レベル
-  gemcue clean         受け取り済みの複製を削除。--job ID でそのジョブを取りやめ
+  gemcue clean         受け取り済みの複製を削除。--job ID でそのジョブを破棄
   gemcue status        実行中か、一時停止中か
   gemcue pause         送信を一時停止。gemcue resume で再開（ユーザーが判断します）
   gemcue release       このプロジェクトの専用チャットを他のプロジェクトに譲る。--list で割り当てを表示
@@ -309,8 +311,10 @@ def cmd_config(argv):
     ap.add_argument("--lang", choices=("auto", "zh", "en", "ja"), help=T("訊息與選單列用的語言：auto 跟著系統（預設）、zh 繁體中文、en 英文、ja 日文", "Language of messages and the menu bar app: auto follows the system (default), zh Traditional Chinese, en English, ja Japanese",
                                                                          "メッセージとメニューバーの言語：auto はシステム設定に従う（既定）、zh は繁体字中国語、en は英語、ja は日本語"))
     ap.add_argument("--limit", choices=("next", "ask"), help=T("要用最快或最強的模型、但它額度用完時：next 改用下一個並講清楚（預設），ask 先不送、讓 agent 問使用者",
-                                                               "When the fastest or strongest model is at its usage limit: next uses the next one and says so (default), ask holds the job and has the agent ask the user",
-                                                               "最速または最強のモデルが上限に達したとき：next は次のモデルを使って知らせる（既定）、ask は送信せずエージェントがユーザーに確認する"))
+                                                               "When the fastest or strongest model reaches its usage limit: next switches to the next model and says so (default); ask does not send the job and has the agent ask the user",
+                                                               "最速または最も高性能なモデルが利用上限に達しているとき：next は次のモデルに切り替えてそのことを知らせる（既定）、ask は送信せずエージェントがユーザーに確認する"))
+    ap.add_argument("--keep-files", type=int, choices=range(1, 31), metavar=T("天數", "DAYS", "日数"),
+                    help=T("送件時複製的暫存檔案保留幾天（1 到 30，預設 1）。紀錄與修改檔案前的備份固定保留 30 天", "Days to keep the temporary copies made for a job (1 to 30, default 1). Records, and backups made before editing files, are always kept for 30 days", "送信時にコピーした一時ファイルを残す日数（1〜30、既定は 1）。記録と変更前のバックアップは常に 30 日間残します"))
     ap.add_argument("--unset", action="store_true", help=T("清掉這個類型的設定，回到內建預設", "Clear this type's setting and go back to the built-in default", "この種類の設定を消し、内蔵の既定に戻す"))
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
@@ -324,6 +328,8 @@ def cmd_config(argv):
         core.set_lang(a.lang)
     if a.limit:
         core.set_limit(a.limit)
+    if a.keep_files:
+        core.set_keep_files(a.keep_files)
     c = core.set_config(a.kind, a.model, a.effort, a.unset, a.mode) if a.kind else core.config()
     rows = {k: {"model": c.get(k, {}).get("model") or dm, "effort": c.get(k, {}).get("effort") or de,
                 "custom": k in c} for k, (dm, de) in core.KINDS.items()}
@@ -334,6 +340,7 @@ def cmd_config(argv):
         rows["confirm"] = confirm
         rows["lang"] = c.get("lang", "auto")
         rows["limit"] = c.get("limit", "next")
+        rows["keep_files"] = core.keep_files()
         rows["default"] = d
         rows["project"] = {**proj, "file": str(where)} if where else None
         print(dump({"status": "ok", **rows}, indent=2))
@@ -345,6 +352,8 @@ def cmd_config(argv):
         print(T(f"{k:6}  模型 {r['model']}，思考程度 {r['effort'] or '不適用'}", f"{k:6}  model {r['model']}, thinking level {r['effort'] or 'n/a'}", f"{k:6}  モデル {r['model']}、思考レベル {r['effort'] or '対象外'}") + (T("（使用者設定）", " (user setting)", "（ユーザー設定）") if r["custom"] else T("（內建預設）", " (built-in default)", "（内蔵の既定）")))
     print(T("確認框  ", "prompts  ", "確認画面  ") + {"auto": T("由工具按，按過的記在結果的 approved", "clicked by the tool, recorded in approved", "ツールが許可し、結果の approved に記録"), "ask": T("停下來交給 agent", "stop and hand to the agent", "止めてエージェントに任せる")}[confirm])
     print(T("額度用完", "limits   ", "上限到達  ") + "  " + {"next": T("改用下一個模型並講清楚", "use the next model and say so", "次のモデルを使って知らせる"), "ask": T("先不送，讓 agent 問使用者", "hold the job and have the agent ask the user", "送信せず、エージェントがユーザーに確認する")}[c.get("limit", "next")])
+    n = core.keep_files()
+    print(T(f"暫存檔案  保留 {n} 天", f"copies     kept for {n} day{'s' * (n > 1)}", f"一時ファイル  {n} 日間残す"))
     return 0
 
 
@@ -376,10 +385,12 @@ def cmd_doctor(argv):
                                                   "Gemini が応答していません。ユーザーに Gemini のウインドウをクリックしてもらい、変わらなければ Gemini を終了して開き直してもらってください")))
     t = ax.trusted()
     checks.append(("accessibility", t, T(f"{ax.settings_page()}（{ax.host_app()}）", f"{ax.settings_page()} ({ax.host_app()})", f"{ax.settings_page()}（{ax.host_app()}）") if t else
-                   T(f"還沒授權：系統設定 > 隱私權與安全性 > {ax.settings_page()}，把「{ax.host_app()}」加進去打勾", f"Not allowed yet: in System Settings > Privacy & Security > {ax.settings_page()}, add and enable \"{ax.host_app()}\"",
+                   T(f"尚未授權：請在「系統設定 > 隱私權與安全性 > {ax.settings_page()}」加入「{ax.host_app()}」並打開開關", f"Not allowed yet: in System Settings > Privacy & Security > {ax.settings_page()}, add \"{ax.host_app()}\" and turn it on",
                      f"未許可：「システム設定」>「プライバシーとセキュリティ」>「{ax.settings_page()}」で「{ax.host_app()}」を追加してオンにしてください")))
     if ax.screen_locked():
         checks.append(("unlocked", None, T("螢幕鎖定中：現在送件會排隊，解鎖後才送出", "The screen is locked: jobs will queue and be sent after unlocking", "画面がロックされています。ジョブは順番待ちになり、解除後に送信されます")))
+    if other := _another():
+        checks.append(("other", None, other))
     have = core.slots()
     busy = sum(map(core._busy, have.values()))
     off = sum(bool(s.get("retired")) for s in have.values())
@@ -391,7 +402,7 @@ def cmd_doctor(argv):
     if a.json:
         print(dump({"status": "ok" if ok else "error", "code": 0 if ok else 3, "gemini_version": version, "gemini_tested": tested,
                           "checks": [{"name": n, "ok": bool(v), "detail": str(d)} for n, v, d in checks if v is not None],
-                          "screen_locked": ax.screen_locked(),
+                          "screen_locked": ax.screen_locked(), **({"other": other} if other else {}),
                           "slots": len(have), "slots_busy": busy, "slots_spare": spare, "slots_retired": off}, indent=2))
     else:
         for _, v, d in checks:
@@ -406,6 +417,7 @@ GUIDE_WAIT = 30 * 60
 def request_access(as_json, guide=False):
     from . import ax
     if guide:
+        exit_on_signals()
         if not ax.trusted():
             ask_permission(lambda m: print(f"[gemcue] {m}", file=sys.stderr, flush=True), GUIDE_WAIT, until_closed=True)
         on = ax.trusted()
@@ -461,8 +473,9 @@ def ask_permission(log, timeout, until_closed=False):
     from . import ax, card, core
     from .mcp import gemcue_cmd
     host = ax.host_app()
-    env, asked = dict(os.environ), core._load("asked_access.json", [])
+    env, asked, prompted = dict(os.environ), core._load("asked_access.json", []), False
     if host not in asked:
+        prompted = not ax.prompts()
         ax.ask_trust()
         env["GEMCUE_SYSTEM_PROMPT"] = "1"
         try:
@@ -479,13 +492,19 @@ def ask_permission(log, timeout, until_closed=False):
         shown = subprocess.Popen([*gemcue_cmd(), "_card", host], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         t0 = time.time()
-        while not ax.trusted() and time.time() - t0 < timeout and not (until_closed and shown and shown.poll() is not None):
+        while not (on := ax.trusted()) and time.time() - t0 < timeout and not (until_closed and shown and shown.poll() is not None):
             time.sleep(1)
+        if prompted and on:
+            ax.close_prompt()
         if until_closed and shown and ax.trusted():
             try:
                 shown.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 pass
+    except SystemExit:
+        if prompted:
+            ax.close_prompt()
+        raise
     finally:
         if shown and shown.poll() is None and not ax.trusted():
             shown.terminate()
@@ -506,11 +525,11 @@ def cmd_jobs(argv):
 
 
 def cmd_clean(argv):
-    ap = Parser(prog="gemcue clean", description=T("清掉從目前資料夾送出、已經收回結果的複本與紀錄，之後不能再接續。還在等的件與別的資料夾送的件不動", "Remove the copies and records of collected jobs sent from this directory; they can no longer be continued. Jobs still waiting and jobs from other directories are kept",
+    ap = Parser(prog="gemcue clean", description=T("清掉從目前資料夾送出、已經取回結果的複本與紀錄，之後不能再接續。還在等的件與別的資料夾送的件不動", "Remove the copies and records of collected jobs sent from this directory; they can no longer be continued. Jobs still waiting and jobs from other directories are kept",
                                                    "現在のフォルダから送り、結果を受け取り済みのジョブの複製と記録を削除します。以後は続きを送れません。待機中のジョブと、他のフォルダから送ったジョブはそのままです"))
     g = ap.add_mutually_exclusive_group()
-    g.add_argument("--job", help=T("只清這一件；還沒收回的話就是放棄它", "Only this job; if it is not collected yet, this gives it up", "このジョブだけを削除する。まだ受け取っていない場合は取りやめになります"))
-    g.add_argument("--all", action="store_true", help=T("所有資料夾送的件都清，連還沒收回的也清掉", "Jobs from every directory, including ones not yet collected", "すべてのフォルダのジョブを削除する。まだ受け取っていないものも含みます"))
+    g.add_argument("--job", help=T("只清這一件；還沒取回的話就是放棄它", "Only this job; if it has not been collected yet, this discards it", "このジョブだけを削除します。まだ結果を受け取っていない場合、その結果は破棄されます"))
+    g.add_argument("--all", action="store_true", help=T("所有資料夾送的件都清，連還沒取回的也清掉", "Jobs from every directory, including ones not yet collected", "すべてのフォルダのジョブを削除します。まだ結果を受け取っていないものも含みます"))
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     from . import core
@@ -520,7 +539,7 @@ def cmd_clean(argv):
 
 
 def cmd_pause(argv, on=True):
-    ap = Parser(prog="gemcue pause" if on else "gemcue resume", description=T("暫停送件：之後所有 agent 都送不出新的件，已經送出的照常收回", "Pause: no agent can send new jobs; jobs already sent are still collected", "送信を一時停止します。以後、どのエージェントも新しいジョブを送れません。送信済みのジョブは通常どおり受け取ります") if on else
+    ap = Parser(prog="gemcue pause" if on else "gemcue resume", description=T("暫停送件：之後所有 agent 都送不出新的件，已經送出的照常取回", "Pause: no agent can send new jobs; jobs already sent are still collected", "送信を一時停止します。以後、どのエージェントも新しいジョブを送れません。送信済みのジョブの結果は通常どおり受け取ります") if on else
                 T("恢復送件。只給使用者自己執行", "Allow sending again. For the user to run, not agents", "送信を再開します。ユーザー専用です。エージェントは実行しないでください"))
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
@@ -579,7 +598,7 @@ def cmd_release(argv):
 
 
 def cmd_read(argv):
-    ap = Parser(prog="gemcue read", description=T("再拿一次已經收回的回覆，不碰 Gemini。輸出被截斷或寫檔失敗時用", "Print a collected reply again without touching Gemini, for when output was cut off or writing a file failed",
+    ap = Parser(prog="gemcue read", description=T("再拿一次已經取回的回覆，不碰 Gemini。輸出被截斷或寫檔失敗時用", "Print a collected reply again without touching Gemini, for when output was cut off or writing a file failed",
                                                   "受け取り済みの応答をもう一度表示します。Gemini には触れません。出力が途中で切れたときや、ファイルへの書き込みに失敗したときに使います"))
     ap.add_argument("job", nargs="?", help=T("件號。沒給就用目前資料夾送出的上一件", "Job ID. Without it, the last job sent from this directory", "ジョブ ID。指定しない場合は、現在のフォルダから最後に送ったジョブ"))
     ap.add_argument("--job", dest="job_opt", help=argparse.SUPPRESS)
@@ -702,6 +721,231 @@ def cmd_skill(argv):
     return 0
 
 
+CODEX_MARK = ("# gemcue:start", "# gemcue:end")
+
+
+def _command():
+    import shutil
+    link = Path("/usr/local/bin/gemcue")
+    if sys.executable.endswith(".app/Contents/MacOS/gemcue"):
+        return str(link) if link.exists() else sys.executable
+    return shutil.which("gemcue") or str(link)
+
+
+def _another():
+    f = Path.home() / ".local/bin/gemcue"
+    if not sys.executable.endswith(".app/Contents/MacOS/gemcue") or not f.exists() or os.path.realpath(f) == os.path.realpath(sys.executable):
+        return None
+    return T("這台電腦還有 uv 版的 gemcue，終端機會優先使用 uv 版。若只想保留安裝檔版，請執行 uv tool uninstall gemcue。", "This Mac also has the uv version of gemcue, which takes precedence in Terminal. To keep only the installer version, run: uv tool uninstall gemcue",
+             "この Mac には uv 版の gemcue もあり、ターミナルでは uv 版が優先されます。インストーラ版だけを残す場合は、uv tool uninstall gemcue を実行してください。")
+
+
+OWN_TABLE = re.compile(r"""\s*\[\s*mcp_servers\s*\.\s*["']?gemcue["']?\s*[.\]]""")
+
+
+def _own_part(part, remove, command):
+    out, own, top = [], False, False
+    for line in part.splitlines(keepends=True):
+        if line.lstrip().startswith("["):
+            own = bool(OWN_TABLE.match(line))
+            top = own and "]" in line and line[OWN_TABLE.match(line).end() - 1] == "]"
+        if not remove and top and (m := re.match(r"(command|args)\s*=", line)):
+            line = f"{m[1]} = {json.dumps(command if m[1] == 'command' else ['mcp'], ensure_ascii=False)}\n"
+        if not remove or line.strip() not in CODEX_MARK and (not own or line.lstrip().startswith("#")):
+            out.append(line)
+    return "".join(out)
+
+
+def _others(text):
+    import tomllib
+    d = tomllib.loads(text)
+    servers = d.get("mcp_servers")
+    if servers is not None:
+        servers.pop("gemcue", None)
+        if not servers:
+            del d["mcp_servers"]
+    return d
+
+
+def _codex(remove=False, tries=3):
+    import shutil
+    import tomllib
+    f = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "config.toml"
+    if not f.parent.is_dir():
+        return None
+    f = f.resolve()
+    text = f.read_text(encoding="utf-8") if f.is_file() else ""
+    i, j = text.find(CODEX_MARK[0]), text.find(CODEX_MARK[1])
+    ours = 0 <= i < j and text.count(CODEX_MARK[0]) == text.count(CODEX_MARK[1]) == 1
+    unread = T(f"無法解析 {f} 的格式，沒有動它", f"Could not read {f}; left it alone", f"{f} を読み取れないため、変更していません")
+    try:
+        mine = "gemcue" in (tomllib.loads(text).get("mcp_servers") or {})
+    except (tomllib.TOMLDecodeError, AttributeError):
+        raise DeskError(unread)
+    if not ours and (mine or remove):
+        if remove and mine and (_command() in text or "/Applications/gemcue.app/" in text):
+            raise DeskError(T(f"{f} 中仍有 gemcue 的設定，請手動移除", f"{f} still contains gemcue settings. Remove them manually", f"{f} に gemcue の設定が残っています。手動で削除してください"))
+        return None
+    if ours:
+        j += len(CODEX_MARK[1])
+        part = _own_part(text[i:j], remove, _command())
+        new = text[:i] + part + text[j:] if not remove else "\n\n".join(x for x in (text[:i].rstrip("\n"), part.strip("\n"), text[j:].strip("\n")) if x) + "\n"
+    else:
+        new = (text.rstrip("\n") + "\n\n" if text.strip() else "") + f"{CODEX_MARK[0]}\n[mcp_servers.gemcue]\ncommand = {json.dumps(_command(), ensure_ascii=False)}\nargs = [\"mcp\"]\n{CODEX_MARK[1]}\n"
+    if new == text:
+        return None
+    if _others(new) != _others(text):
+        raise DeskError(unread)
+    if (f.read_text(encoding="utf-8") if f.is_file() else "") != text:
+        if tries > 1:
+            return _codex(remove, tries - 1)
+        raise DeskError(unread)
+    if f.is_file() and not ours:
+        shutil.copy2(f, f.with_name("config.toml.before-gemcue"))
+    tmp = f.with_name(f".config.toml.gemcue-{os.getpid()}")
+    tmp.write_text(new, encoding="utf-8")
+    if f.is_file():
+        shutil.copymode(f, tmp)
+    os.replace(tmp, f)
+    return "removed" if remove else "updated" if ours else "added"
+
+
+def _keep(path, data):
+    import hashlib
+
+    from . import core
+    d = core.STATE / "changed"
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / f"{time.strftime('%Y%m%d-%H%M%S')}-{hashlib.sha256(str(path).encode()).hexdigest()[:4]}-{path.name}"
+    f.write_bytes(data)
+    return str(f)
+
+
+def _kept(paths):
+    return T(f"原本的內容已另存至 {'、'.join(paths)}", f"The original content was saved to {', '.join(paths)}", f"元の内容は {'、'.join(paths)} に保存しました")
+
+
+def _skill_dirs(remove):
+    home = Path.home()
+    dirs = [home / t for t in AGENT_DIRS if remove or t.startswith(".agents") or (home / t).parent.is_dir()]
+    seen = {os.path.realpath(d) for d in dirs}
+    more = [Path(c) / "skills" for c in [os.environ.get("CLAUDE_CONFIG_DIR")] if c]
+    for d in more + sorted((home / "Library/Application Support/orca/claude-profiles").glob("*/home/skills")):
+        if d.is_dir() and (r := os.path.realpath(d)) not in seen:
+            seen.add(r)
+            dirs.append(Path(r))
+    return dirs
+
+
+STATE_ITEMS = ("backup", "blank", "changed", "jobs", "lock", "queue", "stash",
+               *(f"{n}.json" for n in ("asked_access", "choice", "config", "connect", "draft", "efforts", "misses", "models", "nochoice", "not_sent",
+                                       "paused", "setup", "slots", "tiers", "titles", "tops")))
+
+
+RECORDS = ("jobs", "backup", "changed", "blank")
+
+
+def cmd_owned(argv):
+    from . import core, files
+    trash, delete, kept, left = [], [], [], []
+    for d, own in ((core.STATE, rf"({'|'.join(map(re.escape, STATE_ITEMS))})(\.\d+)?"), (files.ROOT, r"slot-\d+")):
+        if not d.is_dir():
+            continue
+        inside = [x for x in sorted(d.iterdir()) if x.name != ".DS_Store"]
+        records = [x for x in inside if d == core.STATE and x.name in RECORDS and any(x.iterdir())]
+        mine = [x for x in inside if re.fullmatch(own, x.name) and x not in records]
+        if len(mine) == len(inside) and not d.is_symlink():
+            copies = d != core.STATE or (d / "stash").is_dir() and any((d / "stash").iterdir())
+            (trash if copies else delete).append(str(d))
+            continue
+        for x in mine:
+            (delete if d == core.STATE and x.name != "stash" else trash).append(str(x))
+        kept += map(str, records)
+        if len(mine) + len(records) < len(inside):
+            left.append(str(d))
+    print(dump({"trash": trash, "delete": delete, "kept": kept, "left": left}))
+    return 0
+
+
+def cmd_connect(argv):
+    ap = Parser(prog="gemcue connect", description=T(
+        "讓這台電腦的 AI agent 每個新對話都能使用 gemcue：把 skill 裝到 ~/.agents/skills 與 ~/.claude/skills，有 Codex 就在它的設定加上 gemcue。可以重跑，--remove 還原",
+        "Set up the AI agents on this Mac to use gemcue in every new chat: installs the skill in ~/.agents/skills and ~/.claude/skills, and adds gemcue to Codex if it is installed. Safe to rerun; --remove undoes it",
+        "この Mac の AI エージェントが、どの新しいチャットでも gemcue を使えるようにします。スキルを ~/.agents/skills と ~/.claude/skills にインストールし、Codex があれば設定に gemcue を追加します。何度実行しても安全で、--remove で元に戻せます"))
+    ap.add_argument("--remove", action="store_true", help=T("還原：移除 skill，以及 Codex 設定裡的 gemcue", "Undo: remove the skill, and remove gemcue from the Codex config", "元に戻す：スキルと、Codex の設定内の gemcue を削除する"))
+    ap.add_argument("--auto", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--setup", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--json", action="store_true")
+    a = ap.parse_args(argv)
+    from . import core
+    done, failed, broken = [], None, []
+    before = core._load("connect.json", {})
+    if a.auto and not before.get("on") or a.setup and before.get("on") is False:
+        print(dump({"status": "ok", "installed": [], "codex": None}))
+        return 0
+    import hashlib
+    import shutil
+    skill, kept, dirs = text_of("SKILL.md").encode(), [], _skill_dirs(a.remove)
+    mark = lambda b: hashlib.sha256(b).hexdigest()
+    also = {"other": other} if (other := _another()) else {}
+    own = {os.path.realpath(d / "gemcue") for d in dirs if not (d / "gemcue").is_symlink()}
+    links = [x for d in dirs if a.remove and (x := d / "gemcue").is_symlink() and os.path.realpath(x) in own]
+    for d in dirs:
+        f = d / "gemcue" / "SKILL.md"
+        if f.parent.is_symlink() or f.is_symlink():
+            continue
+        try:
+            old = f.read_bytes() if f.is_file() else None
+            edited = old is not None and mark(old) not in (mark(skill), before.get("skill"))
+            if edited and before.get("skill") and (a.auto or a.setup):
+                done.append(str(f))
+                continue
+            if edited:
+                kept.append(_keep(f, old))
+            if a.remove:
+                if old is not None:
+                    f.unlink()
+                    if not any(x.name != ".DS_Store" for x in f.parent.iterdir()):
+                        shutil.rmtree(f.parent)
+                    done.append(str(f.parent))
+            else:
+                f.parent.mkdir(parents=True, exist_ok=True)
+                if old != skill:
+                    f.write_bytes(skill)
+                done.append(str(f))
+        except OSError:
+            broken.append(str(f))
+    for link in links:
+        try:
+            if not link.exists():
+                link.unlink()
+        except OSError:
+            broken.append(str(link))
+    core._save("connect.json", {"on": not a.remove, "skill": before.get("skill") if broken and before.get("skill") else mark(skill)})
+    try:
+        codex = _codex(a.remove)
+    except (DeskError, OSError, ValueError) as e:
+        codex, failed = None, str(e)
+    if a.json:
+        print(dump({"status": "error" if broken else "ok", **({"code": 1, "skill_errors": broken} if broken else {}), "removed" if a.remove else "installed": done, "codex": codex,
+                    **({"codex_error": failed} if failed else {}), **({"kept": kept} if kept else {}), **also}))
+        return int(bool(broken))
+    print("\n".join(done + ([_kept(kept)] if kept else [])))
+    if codex and a.remove:
+        print(T("Codex 的設定已移除 gemcue", "Removed gemcue from the Codex config", "Codex の設定から gemcue を削除しました"))
+    elif codex:
+        print(T("Codex 的設定已加上 gemcue，原檔備份在同一個資料夾的 config.toml.before-gemcue", "Added gemcue to the Codex config; a backup of the original was saved as config.toml.before-gemcue in the same folder",
+                "Codex の設定に gemcue を追加しました。元のファイルは同じフォルダの config.toml.before-gemcue にバックアップしてあります"))
+    if failed:
+        print(failed, file=sys.stderr)
+    if broken:
+        print(T(f"無法修改 {'、'.join(broken)}，請檢查檔案權限", f"Could not modify {', '.join(broken)}. Check the file permissions", f"{'、'.join(broken)} を変更できませんでした。ファイルのアクセス権を確認してください"), file=sys.stderr)
+        return 1
+    if not a.remove:
+        print(T("開新對話即可使用。", "Start a new chat to use it.", "新しいチャットを開くと使えます。"))
+    return 0
+
+
 MARK = ("<!-- gemcue:start -->", "<!-- gemcue:end -->")
 TARGETS = {"agents": Path("AGENTS.md"), "gemini": Path("GEMINI.md"), "copilot": Path(".github/copilot-instructions.md"), "cursor": Path(".cursor/rules/gemcue.mdc")}
 
@@ -746,6 +990,7 @@ def cmd_agents_md(argv):
         return 0
     old = path.read_text(encoding="utf-8") if path.is_file() else ""
     rest, had = _strip(old, path)
+    kept = _keep(path, old[old.find(MARK[0]):old.find(MARK[1]) + len(MARK[1])].encode()) if had and _block().strip() not in old else None
     if a.target == "cursor":
         rest = ""
     if a.remove:
@@ -760,8 +1005,10 @@ def cmd_agents_md(argv):
         path.write_text((rest.rstrip("\n") + "\n\n" if rest.strip() else "") + block, encoding="utf-8")
         done = "updated" if had else "written"
     if a.json:
-        print(dump({"status": "ok", "action": done, "path": str(path)}))
+        print(dump({"status": "ok", "action": done, "path": str(path), **({"kept": kept} if kept else {})}))
     else:
+        if kept:
+            print(_kept([kept]))
         print({"removed": T(f"已拿掉 {path} 裡的 gemcue 段落", f"Removed the gemcue section from {path}", f"{path} から gemcue の部分を取り除きました"),
                "absent": T(f"{path} 裡沒有 gemcue 段落", f"{path} has no gemcue section", f"{path} に gemcue の部分はありません"),
                "updated": T(f"已更新 {path}", f"Updated {path}", f"{path} を更新しました"), "written": T(f"已寫進 {path}", f"Wrote {path}", f"{path} に書き込みました")}[done])
@@ -780,7 +1027,7 @@ def execute(a, **kw):
 
 
 def cmd_wait(argv):
-    ap = Parser(prog="gemcue wait", description=T("繼續等一件做完並收回結果，不會重送", "Keep waiting for a job and collect its results; never sends it again", "ジョブが終わるまで続けて待ち、結果を受け取ります。再送はしません"))
+    ap = Parser(prog="gemcue wait", description=T("繼續等一件做完並取回結果，不會重送", "Keep waiting for a job and collect its results without sending it again", "ジョブが終わるまで続けて待ち、結果を受け取ります。再送はしません"))
     ap.add_argument("--job", help=T("件號。只有一件在等時可以不給", "Job ID. Optional when only one job is waiting", "ジョブ ID。待機中のジョブが 1 件だけなら省略できます"))
     ap.add_argument("--answer", choices=("allow", "deny"), help=T("回答停在畫面上的確認框（結果的 asking）。先問過使用者", "Answer the confirmation prompt Gemini is waiting on (asking in the result). Ask the user first", "画面で止まっている確認（結果の asking）に回答します。先にユーザーに確認してください"))
     edits(ap)
@@ -799,7 +1046,7 @@ def cmd_mcp(argv):
     return mcp.main(argv)
 
 
-COMMANDS = {"_card": cmd_card, "mcp": cmd_mcp, "read": cmd_read, "fetch": cmd_fetch, "init": cmd_init, "jobs": cmd_jobs, "clean": cmd_clean, "release": cmd_release, "pause": cmd_pause, "resume": lambda argv: cmd_pause(argv, False), "status": cmd_status, "wait": cmd_wait, "models": cmd_models, "config": cmd_config, "doctor": cmd_doctor, "guide": cmd_guide, "skill": cmd_skill, "agents-md": cmd_agents_md}
+COMMANDS = {"_card": cmd_card, "_owned": cmd_owned, "mcp": cmd_mcp, "connect": cmd_connect, "read": cmd_read, "fetch": cmd_fetch, "init": cmd_init, "jobs": cmd_jobs, "clean": cmd_clean, "release": cmd_release, "pause": cmd_pause, "resume": lambda argv: cmd_pause(argv, False), "status": cmd_status, "wait": cmd_wait, "models": cmd_models, "config": cmd_config, "doctor": cmd_doctor, "guide": cmd_guide, "skill": cmd_skill, "agents-md": cmd_agents_md}
 
 
 def main(argv=None):
