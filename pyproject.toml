@@ -41,4 +41,4 @@ gemcue = "gemcue.cli:main"
 packages = ["src/gemcue"]
 
 [tool.hatch.build.targets.sdist]
-only-include = ["src", "tests/test_offline.py", "README.md", "README.en.md", "README.ja.md", "LICENSE", "pyproject.toml"]
+only-include = ["src", "tests/test_offline.py", "README.md", "README.en.md", "README.ja.md", "docs/manual.md", "docs/manual.en.md", "docs/manual.ja.md", "LICENSE", "pyproject.toml"]

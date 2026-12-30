@@ -14,7 +14,7 @@ GET = f"uv tool install git+{REPO}@v{__version__}"
 SITE = "https://shiyulab-tw.github.io/gemcue/"
 DEFAULT = "gemcue config default --mode chat --model strongest --effort medium"
 FONTS = {"zh-Hant": "Noto+Sans+TC", "en": "Noto+Sans", "ja": "Noto+Sans+JP"}
-LANGS = [("zh-Hant", "", "繁體中文", "README.md"), ("en", "en/", "English", "README.en.md"), ("ja", "ja/", "日本語", "README.ja.md")]
+LANGS = [("zh-Hant", "", "繁體中文", "docs/manual.md"), ("en", "en/", "English", "docs/manual.en.md"), ("ja", "ja/", "日本語", "docs/manual.ja.md")]
 
 TEXT = {
     "zh-Hant": {

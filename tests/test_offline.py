@@ -1623,7 +1623,7 @@ class ReadmeExamples(unittest.TestCase):
     def test_install_command_is_pinned_to_this_version(self):
         from gemcue import __version__
         root, want = Path(__file__).parent.parent, f"git+https://github.com/shiyulab-tw/gemcue@v{__version__}"
-        for f in ("README.md", "README.en.md", "README.ja.md", "site/index.html", "site/en/index.html", "site/ja/index.html"):
+        for f in ("docs/manual.md", "docs/manual.en.md", "docs/manual.ja.md", "site/index.html", "site/en/index.html", "site/ja/index.html"):
             text = (root / f).read_text(encoding="utf-8")
             self.assertGreaterEqual(text.count(want), 1, f)
             self.assertEqual(text.count("git+https://github.com/shiyulab-tw/gemcue"), text.count(want), f)
@@ -1646,7 +1646,7 @@ class ReadmeExamples(unittest.TestCase):
         import re
         old = os.getcwd()
         self.addCleanup(os.chdir, old)
-        for f in ("README.md", "README.en.md", "README.ja.md"):
+        for f in ("docs/manual.md", "docs/manual.en.md", "docs/manual.ja.md"):
             text = (self.ROOT / f).read_text(encoding="utf-8")
             lines = re.findall(r"^gemcue -p .*$", text, re.M)
             self.assertGreaterEqual(len(lines), 5, f)
