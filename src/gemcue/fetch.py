@@ -1,32 +1,39 @@
 import hashlib
+import plistlib
 import shutil
 import sys
 import time
 from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
 
 from . import core
-from .ax import names, require_running, short_wait
+from .ax import app_name, host_app, names, require_running, short_wait
 from .errors import Busy, DeskError, T, UsageError
 
 IDLE = 1
-CARD = "tab_stop_rich_image_card"
+CARD = core.CARD
 EDIT = ("編輯圖片", "Edit image")
 DOWNLOAD = ("下載", "Download")
 DELETE = ("刪除", "移除", "垃圾桶", "delete", "remove", "trash", "削除", "ゴミ箱")
-REPLACE = ("取代", "Replace")
-CANCEL = ("取消", "Cancel")
+REPLACE = ("取代", "Replace", "置き換える")
+CANCEL = ("取消", "Cancel", "キャンセル")
 MORE = "kROBEditorOverflowMenuButtonAXID"
 WHERE_POPUP = "where popup"
 SETTLE = 2.5
 VANISHED = 3
 RETRY = (4, 8)
+ASK = 120
 PANEL_WAIT = 20
 WHERE = ("", "Downloads", "Desktop", "Documents")
 MAGIC = ((b"\xff\xd8\xff", ".jpeg"), (b"\x89PNG", ".png"), (b"RIFF", ".webp"), (b"GIF8", ".gif"))
 
 
 class Stop(Exception):
+    pass
+
+
+class Unanswered(Exception):
     pass
 
 
@@ -95,9 +102,45 @@ def shown_name(p):
         return Path(p).name
 
 
+@lru_cache(maxsize=1)
+def folder_names():
+    out = {}
+    for f in Path("/System/Library/CoreServices/SystemFolderLocalizations").glob("*.lproj/SystemFolderLocalizations.strings"):
+        try:
+            t = plistlib.loads(f.read_bytes())
+        except (OSError, ValueError):
+            continue
+        for d in WHERE:
+            if d and t.get(d):
+                out.setdefault(t[d], set()).add(d)
+    return {name: d for name, (d, *more) in out.items() if not more}
+
+
 def folders(home=None):
     home = Path(home or Path.home())
-    return {shown_name(home / d): home / d for d in WHERE}
+    return {**{name: home / d for name, d in folder_names().items()}, **{shown_name(home / d): home / d for d in WHERE}}
+
+
+def readable(where, name, say, limit):
+    from threading import Thread
+    got = []
+
+    def look():
+        try:
+            next(Path(where).iterdir(), None)
+        except PermissionError:
+            got.append(False)
+        except OSError:
+            pass
+        got.append(True)
+    t = Thread(target=look, daemon=True)
+    t.start()
+    t.join(min(2, limit))
+    if t.is_alive():
+        say(T(f"macOS 正在詢問能不能取用「{name}」，圖片會先存在那裡，請使用者按「允許」", f"macOS is asking for access to \"{name}\", where the image is saved first. Ask the user to click \"Allow\"",
+              f"macOS が「{name}」へのアクセス許可を求めています。画像はいったんそこに保存されます。ユーザーに「許可」をクリックしてもらってください"))
+        t.join(max(0, limit - 2))
+    return got[0] if got else None
 
 
 def settled(stem, since, where, timeout=15):
@@ -147,6 +190,7 @@ def move(src, dest, stem):
 class Grab:
     pressed = None
     saving = None
+    ask = ASK
     seen = None
 
     def say(self, m):
@@ -178,13 +222,13 @@ class Grab:
         return (p.x, p.y, z.width, z.height)
 
     def cards(self):
-        return self.ui.all(lambda e: CARD in (self.ui.ident(e) or ""))
+        return self.ui.all(lambda e: core.image_card(self.ui, e))
 
     def idents(self):
-        a = [self.ui.ident(c) or "" for c in self.cards()]
+        a = [core.image_card(self.ui, c) for c in self.cards()]
         for _ in range(8):
             time.sleep(1.0)
-            b = [self.ui.ident(c) or "" for c in self.cards()]
+            b = [core.image_card(self.ui, c) for c in self.cards()]
             if a == b:
                 self.ids = b
                 return b
@@ -212,7 +256,7 @@ class Grab:
             if v is not None:
                 self.scroll(v)
             cs = self.cards()
-            if self.ids is not None and [self.ui.ident(c) or "" for c in cs] != self.ids:
+            if self.ids is not None and [core.image_card(self.ui, c) for c in cs] != self.ids:
                 raise DeskError(T("捲動後，對話中的圖片與先前記錄的不符，未取回", "After scrolling, the images in the chat do not match those recorded earlier; nothing was fetched", "スクロール後、チャット内の画像が先に記録したものと一致しないため、取得しませんでした"))
             if k < len(cs) and self.frame(cs[k])[3] > 0:
                 return cs[k]
@@ -359,18 +403,43 @@ class Grab:
                               f"保存ダイアログの場所が「{here}」で、ホーム、ダウンロード、デスクトップ、書類のいずれでもないため、保存していません。ユーザーに Gemini で画像を 1 枚「ダウンロード」に保存してもらってから、もう一度実行してください"))
         ext = Path(ui.attr(field[0], "AXValue") or "").suffix or ".jpeg"
         ui.set(field[0], "AXValue", name + ext)
+        folder = here
+        can = readable(to, folder, self.say, self.ask)
+        if can is None:
+            raise Unanswered(T(f"macOS 正在詢問能不能取用「{folder}」，等了 {int(self.ask)} 秒還沒有人回答，圖片還沒存。請使用者按「允許」，再執行一次就會接著存",
+                               f"macOS is asking for access to \"{folder}\", but nobody answered within {int(self.ask)} seconds, so the image has not been saved. Ask the user to click \"Allow\", then run the same command again",
+                               f"macOS が「{folder}」へのアクセス許可を求めていますが、{int(self.ask)} 秒以内に応答がなかったため、画像はまだ保存していません。ユーザーに「許可」をクリックしてもらってから、同じコマンドをもう一度実行してください"))
+        if not can:
+            app = app_name(host_app())
+            raise DeskError(T(f"macOS 不允許「{app}」讀取「{folder}」，圖片還沒存。請使用者到「系統設定 > 隱私權與安全性 > 檔案與檔案夾」，在「{app}」底下打開「{folder}」，再執行一次",
+                              f"macOS does not allow \"{app}\" to read \"{folder}\", so the image has not been saved. Ask the user to turn on \"{folder}\" under \"{app}\" in System Settings > Privacy & Security > Files & Folders, then run the same command again",
+                              f"macOS が「{app}」に「{folder}」の読み取りを許可していないため、画像はまだ保存していません。ユーザーに「システム設定」>「プライバシーとセキュリティ」>「ファイルとフォルダ」で「{app}」の「{folder}」をオンにしてもらってから、同じコマンドをもう一度実行してください"))
         self.saving = (to, name)
-        ui.press(okb[0], T("儲存", "Save", "保存"))
-        end = time.monotonic() + 6
-        while time.monotonic() < end:
+        replacing = lambda p: ui.find(p, lambda e: ui.role(e) == "AXButton" and ui.label(e) in REPLACE, limit=1)
+        pressed, bad = 0, None
+        for _ in range(3):
+            time.sleep(0.6)
+            ui.fresh()
             p = self.panel()
-            if p is None:
-                self.mine, self.pressed = False, None
-                return to, name
-            if ui.find(p, lambda e: ui.role(e) == "AXButton" and ui.label(e) in REPLACE, limit=1):
-                raise DeskError(T(f"已經有同名檔案 {name}{ext}，沒有取代", f"A file named {name}{ext} already exists; did not replace it", f"同じ名前のファイル {name}{ext} があるため、置き換えていません"))
-            time.sleep(0.3)
-        raise DeskError(T("按了儲存，存檔視窗卻沒有關", "Pressed Save but the save panel did not close", "保存を押しましたが、保存ダイアログが閉じませんでした"))
+            b = p and not replacing(p) and ui.find(p, lambda e: ui.ident(e) == "OKButton", limit=1)
+            if b:
+                pressed, bad = pressed + 1, None
+                try:
+                    ui.press(b[0], T("儲存", "Save", "保存"))
+                except DeskError as e:
+                    bad = e
+            end = time.monotonic() + 3
+            while time.monotonic() < end:
+                p = self.panel()
+                if p is None:
+                    self.mine, self.pressed = False, None
+                    return to, name
+                if replacing(p):
+                    if pressed > 1:
+                        return to, name
+                    raise DeskError(T(f"已經有同名檔案 {name}{ext}，沒有取代", f"A file named {name}{ext} already exists; did not replace it", f"同じ名前のファイル {name}{ext} があるため、置き換えていません"))
+                time.sleep(0.3)
+        raise bad or DeskError(T("按了儲存，存檔視窗卻沒有關", "Pressed Save but the save panel did not close", "保存を押しましたが、保存ダイアログが閉じませんでした"))
 
     def tidy(self):
         ui, errs = self.ui, []
@@ -398,7 +467,7 @@ class Grab:
             if p is None:
                 self.mine, self.pressed = False, None
             if p is not None and self.mine:
-                for b in ui.find(p, lambda e: ui.role(e) == "AXButton" and ui.label(e) in CANCEL):
+                for b in ui.find(p, lambda e: ui.ident(e) == "CancelButton" or ui.role(e) == "AXButton" and ui.label(e) in CANCEL):
                     ui.press(b, T("取消", "Cancel", "キャンセル"))
                     time.sleep(0.6)
                     if self.panel() is None:
@@ -482,6 +551,13 @@ def shown(log):
         yield ui
 
 
+def _count_again(st):
+    att, before = st.get("attachments"), st.get("media_before")
+    if before is None or att is None:
+        return before is not None
+    return att.get("images") == 0 == before.get("images") and not st.get("recounted") and bool(st.get("chat")) and not any(j["id"] != st["id"] and j.get("chat") == st["chat"] for j in core.jobs())
+
+
 def _same(a, b):
     return all(a.get(k) == b.get(k) for k in ("pending", "attachments", "media_before", "chat"))
 
@@ -505,11 +581,11 @@ def fetch(jid=None, dest=None, queue=600, log=lambda m: None, grab=Grab, idle=No
     jid = st["id"]
     if st["pending"]:
         raise UsageError(T(f"{jid} 還沒取回結果，先用 gemcue wait --job {jid}", f"{jid} has not been collected yet; use gemcue wait --job {jid} first", f"{jid} の結果をまだ受け取っていません。先に gemcue wait --job {jid} を使ってください"))
-    if st.get("attachments") is None and st.get("media_before") is not None:
+    if _count_again(st):
         away(queue, log)
-        now = core._media_after(st, show=True)
+        now = core._media_after(st, show=True, log=log)
         if now is not None:
-            st["attachments"] = {**now, "fetched": {}}
+            st.update(attachments={**now, "fetched": {}}, recounted=True)
             core.save_job(st)
     att = st.get("attachments") or {}
     new = att.get("images")
@@ -568,7 +644,7 @@ def fetch(jid=None, dest=None, queue=600, log=lambda m: None, grab=Grab, idle=No
                 f = settled(stem, t0, where, timeout)
                 if f is None:
                     g.saving = None
-                    raise DeskError(T(f"按了儲存，卻在 {where} 找不到 {stem}", f"Saved, but {stem} is not in {where}", f"保存しましたが、{where} に {stem} が見つかりません"))
+                    raise DeskError(T(f"存檔視窗關了，卻在 {where} 找不到 {stem}", f"The save panel closed, but {stem} is not in {where}", f"保存ダイアログは閉じましたが、{where} に {stem} が見つかりません"))
                 h = digest(f)
                 if h in hashes:
                     f.unlink(missing_ok=True)
@@ -599,6 +675,8 @@ def fetch(jid=None, dest=None, queue=600, log=lambda m: None, grab=Grab, idle=No
                             break
                         t0 = time.time()
                         cur = (at, n, t0)
+                        if stop_at is not None:
+                            g.ask = min(ASK, max(5, stop_at - time.monotonic()))
                         try:
                             where, stem = g.save(g.shown(k), f"gemcue-{jid}-{at + 1:02d}-{time.strftime('%H%M%S')}",
                                                  lambda: calm() and not ui.active())
@@ -607,6 +685,9 @@ def fetch(jid=None, dest=None, queue=600, log=lambda m: None, grab=Grab, idle=No
                         except Stop:
                             need[0] = min(need[0] * 2, 8)
                             continue
+                        except Unanswered as e:
+                            stopped = str(e)
+                            break
                         finally:
                             g.tidy()
                     if stopped:
@@ -642,7 +723,10 @@ def fetch(jid=None, dest=None, queue=600, log=lambda m: None, grab=Grab, idle=No
                         stay = Path(out).parent != dest
                     except BaseException:
                         stay = False
-                    left_files = [q for q in Path(sv[0]).iterdir() if q.name.startswith(sv[1])] if Path(sv[0]).is_dir() else []
+                    try:
+                        left_files = [q for q in Path(sv[0]).iterdir() if q.name.startswith(sv[1])]
+                    except OSError:
+                        left_files = []
                     for q in left_files if not stay else [Path(out)]:
                         print(f"[gemcue] " + T(f"中斷時剛存好的圖沒能搬走，留在 {q}", f"An image saved just before the interruption could not be moved; it is at {q}", f"中断の直前に保存した画像を移動できませんでした。{q} にあります"), file=sys.stderr, flush=True)
                 if left:

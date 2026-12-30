@@ -2,6 +2,20 @@
 
 All notable changes to gemcue are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.10]
+
+### Fixed
+
+- Setup works when Gemini is shown in English. The window title is written differently in each language, and gemcue only recognized the Chinese, Japanese and Korean form, so `gemcue init` always timed out waiting for the new chat. The format now comes from Gemini's own language file, which also covers languages such as French and German.
+- On free accounts, chat jobs no longer fail after a folder job. Task mode can use a model that Chat mode cannot, and gemcue kept clicking the locked one, which opened the upgrade page in the browser. The two modes are now tracked separately, and Chat mode uses Auto. The same applies to a paid account whose Chat mode is set to Auto, until the user has picked another model there once.
+- When Chat mode stays on Auto, the result now says that Gemini decided the model (`gemini_decided`) instead of implying that the strongest one was used.
+- `fastest` no longer picks Auto when Gemini is shown in English.
+- Generated images that Gemini shows in a different kind of card are now recognized. The job was reported as an empty reply although the image was there. `gemcue fetch` counts again for such jobs, so images missed by earlier versions can still be saved.
+- Images can be saved on a Mac that is not set to English. gemcue only knew the English names of the Documents, Downloads and Desktop folders, so it did not recognize the folder shown in the save panel and saved nothing. It now knows them in every language macOS supports.
+- Saving images works when the save panel ignores the first click on Save.
+- The first time an image is saved, macOS asks for access to the folder. gemcue now asks before saving, waits up to two minutes for the answer and says what to click. Without access nothing is saved, so no stray file is left behind, and gemcue says which app needs access.
+- Gemini's window is minimized again after gemcue had to show it.
+
 ## [0.1.9]
 
 ### Changed

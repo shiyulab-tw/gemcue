@@ -41,13 +41,13 @@ LABELS = [{"CONNECTED_FOLDERS_ADD_FOLDER_MESSAGE": "允許後，Gemini 便能處
            "CUSTOM_MCP_LOCAL_COMMAND_LABEL": "指令", "INLINE_CONFIRMATION_PYTHON_PACKAGE_DOWNLOAD_TITLE": "要允許 Gemini **下載 Python 套件** 來完成這項任務嗎？",
            "INPUT_CHIP_REMOVE_LABEL": "移除", "InlineConfirmationAllowButton": "允許", "InlineConfirmationAllowOnceButton": "允許一次",
            "InlineConfirmationRunCommandTitle": "執行指令", "MODEL_SELECTOR_CHOOSE_MODEL": "%@，選取模型", "MODEL_SELECTOR_THINKING_LEVEL": "思考程度",
-           "OMNICHAT_WINDOW_NEW_CHAT": "新對話", "SIDEBAR_NEW_CHAT_TITLE": "新對話"},
+           "OMNICHAT_WINDOW_NEW_CHAT": "新對話", "SIDEBAR_NEW_CHAT_TITLE": "新對話", "CHAT_MESSAGE_IMAGE_GENERATION_BLOCK_GENERATED_IMAGE": "生成的圖像"},
           {"CONNECTED_FOLDERS_ADD_FOLDER_MESSAGE": "By allowing, Gemini will be able to work on tasks with this folder, including sharing the content of this folder with third parties.",
            "CONNECTED_FOLDERS_ALLOW_BUTTON": "Allow", "CUSTOM_MCP_LOCAL_COMMAND_LABEL": "Command",
            "INLINE_CONFIRMATION_PYTHON_PACKAGE_DOWNLOAD_TITLE": "Let Gemini **download Python packages** to complete this task?", "INPUT_CHIP_REMOVE_LABEL": "Remove",
            "InlineConfirmationAllowButton": "Allow", "InlineConfirmationAllowOnceButton": "Allow once", "InlineConfirmationRunCommandTitle": "Run Command",
            "MODEL_SELECTOR_CHOOSE_MODEL": "%@, Choose model", "MODEL_SELECTOR_THINKING_LEVEL": "Thinking level", "OMNICHAT_WINDOW_NEW_CHAT": "New chat",
-           "SIDEBAR_NEW_CHAT_TITLE": "New chat"}]
+           "SIDEBAR_NEW_CHAT_TITLE": "New chat", "CHAT_MESSAGE_IMAGE_GENERATION_BLOCK_GENERATED_IMAGE": "Generated image"}]
 ax._tables = lambda: LABELS
 ax.app_path = lambda: Path("/nonexistent/Gemini.app")
 
@@ -499,7 +499,7 @@ class Pick(unittest.TestCase):
         return out, spent, pressed
 
     def test_strongest_falls_back_and_comes_back(self):
-        files = {"models.json": {"Helium": True, "Neon": True}}
+        files = {"efforts.json": {"high": "高"}, "models.json": {"Helium": True, "Neon": True}}
         used_up = [self.NEW[1], f"深入分析、{self.RESET}", self.NEW[3]]
         self.assertEqual(self.pick_from(self.NEW[1:], "strongest", files, ticked=0)[2], ["深入分析、Neon"])
         out, spent, pressed = self.pick_from(used_up, "strongest", files, now="自動")
@@ -507,7 +507,7 @@ class Pick(unittest.TestCase):
         self.assertEqual(self.pick_from(self.NEW[1:], "strongest", files, now="Helium", ticked=0)[2], ["深入分析、Neon"])
 
     def test_hold_and_ask_when_used_up(self):
-        files = {"models.json": {"Helium": True, "Neon": True}, "titles.json": {"深入分析": "Neon"}, "config.json": {"limit": "ask"}}
+        files = {"efforts.json": {"high": "高"}, "models.json": {"Helium": True, "Neon": True}, "titles.json": {"深入分析": "Neon"}, "config.json": {"limit": "ask"}}
         menu = [self.NEW[1], f"深入分析、{self.RESET}", self.NEW[3]]
         out, spent, pressed = self.pick_from(menu, "strongest", files, now="自動")
         self.assertIsInstance(out, errors.UsageLimit)
@@ -525,13 +525,13 @@ class Pick(unittest.TestCase):
                 self.assertEqual((json.loads(out.getvalue())["limit"], core.config()["limit"]), (how, how))
 
     def test_already_used_up_the_first_time(self):
-        files = {"models.json": {"Helium": True, "Neon": True, "深入分析": False}}
+        files = {"efforts.json": {"high": "高"}, "models.json": {"Helium": True, "Neon": True, "深入分析": False}}
         self.pick_from([self.NEW[1], f"深入分析、{self.RESET}", self.NEW[3]], "strongest", files, ticked=0)
         self.assertNotIn("tops.json", files)
         self.assertEqual(self.pick_from(self.NEW[1:], "strongest", files, ticked=0)[2], ["深入分析、Neon"])
 
     def test_all_used_up_is_not_sent(self):
-        files = {"models.json": {"Helium": True, "Neon": True, "自動": True}, "titles.json": {"全天候貼心協助": "Helium", "深入分析": "Neon"}}
+        files = {"efforts.json": {"high": "高"}, "models.json": {"Helium": True, "Neon": True, "自動": True}, "titles.json": {"全天候貼心協助": "Helium", "深入分析": "Neon"}}
         menu = [f"自動、{self.RESET}", f"全天候貼心協助、{self.RESET}", f"深入分析、{self.RESET}", self.NEW[3]]
         for want in ("strongest", "fastest", "neon"):
             out, _, pressed = self.pick_from(menu, want, files, now="自動")
@@ -543,7 +543,7 @@ class Pick(unittest.TestCase):
         full, used = self.NEW[1:], [self.NEW[1], f"深入分析、{self.RESET}", self.NEW[3]]
         everything = [f"自動、{self.RESET}", f"全天候貼心協助、{self.RESET}", f"深入分析、{self.RESET}"]
         def run(menus, model, now="Neon 高"):
-            files = {"models.json": {"Helium": True, "Neon": True}, "tops.json": {"strongest": "Neon"}, "efforts.json": {"high": "高", "medium": "中等"},
+            files = {"models.json": {"Helium": True, "Neon": True}, "tops.json": {"chat strongest": "Neon"}, "efforts.json": {"high": "高", "medium": "中等"},
                      "titles.json": {"全天候貼心協助": "Helium", "深入分析": "Neon"}}
             on, pressed, spent, opened = [now], [], {}, []
             opts = {x: mock.Mock(text=x) for x in ("低", "中等", "高")}
@@ -583,10 +583,98 @@ class Pick(unittest.TestCase):
             self.assertEqual([core._key(x) for x in menu], ["Auto", "Helium", "Neon"])
             self.assertEqual(core._spent(self.NEW), {})
 
+    EN = ["Auto, Adapts to your needs", "Everyday help, Helium", "Deeper analysis, Neon", "Code & complex work, Carbon"]
+
+    def free(self, files, menu, want="strongest", chat=True, ticked=0, think=False, auto=None):
+        btns, pressed = [mock.Mock() for _ in menu], []
+        ui = mock.MagicMock()
+        ui.label.side_effect = lambda b: menu[btns.index(b)]
+        ui.attr.side_effect = lambda b, _: b is btns[ticked] or None
+        ui.press.side_effect = lambda b, *a, **k: pressed.append(menu[btns.index(b)])
+        with mock.patch.object(core, "_load", lambda n, d: files.get(n, d)), mock.patch.object(core, "_save", files.__setitem__), mock.patch.object(core, "_current", lambda _: core._key(menu[ticked])), \
+                mock.patch.object(core, "_open_menu", lambda _: (btns, think or None)), mock.patch.object(core, "_close_menu"), mock.patch.object(core.time, "sleep"), \
+                mock.patch.object(core.time, "time", side_effect=itertools.count(0, 0.5).__next__):
+            try:
+                return core.select_model(ui, want, chat=chat, auto=auto), pressed
+            except Unavailable as e:
+                return e, pressed
+
+    def test_free_account_never_clicks_a_locked_model(self):
+        files = {}
+        self.assertEqual(self.free(files, self.EN), ("Auto", []))
+        self.assertEqual(self.free(files, self.EN[1:3], chat=False), ("Helium", []))
+        for _ in range(3):
+            self.assertEqual(self.free(files, self.EN), ("Auto", []))
+            self.assertEqual(self.free(files, self.EN[1:3], chat=False), ("Helium", []))
+        out, pressed = self.free(files, self.EN, "helium")
+        self.assertEqual((type(out), pressed), (Unavailable, []))
+        self.assertEqual((files["models.json"], files["chat_models.json"]), ({"Auto": True, "Helium": True}, {"Auto": True}))
+
+    def test_locked_in_chat_still_works_in_task_mode(self):
+        files = {"models.json": {"Auto": True, "Helium": True}, "chat_models.json": {"Auto": True, "Helium": True}}
+        for _ in range(2):
+            out, pressed = self.free(files, self.EN, "helium")
+            self.assertEqual((type(out), pressed), (Unavailable, ["Everyday help, Helium"]))
+        self.assertEqual((files["models.json"]["Helium"], files["chat_models.json"]["Helium"]), (True, False))
+        self.assertEqual(self.free(files, self.EN, "helium")[1], [])
+        self.assertEqual(self.free(files, self.EN), ("Auto", []))
+        self.assertEqual(self.free(files, self.EN[1:3], "strongest", chat=False), ("Helium", []))
+        self.assertEqual(self.free(files, self.EN[1:3], "helium", chat=False, ticked=1)[1], ["Everyday help, Helium"])
+        with mock.patch.object(core, "_load", lambda n, d: files.get(n, d)), mock.patch.object(core, "_save", files.__setitem__):
+            core.set_usable("Helium", True)
+        self.assertEqual(self.free(files, self.EN)[1], ["Everyday help, Helium"])
+
+    def test_unlocking_is_noticed_while_the_button_says_auto(self):
+        for task in (None, 1):
+            files = {}
+            self.assertEqual(self.free(files, self.EN), ("Auto", []))
+            if task:
+                self.assertEqual(self.free(files, self.EN[1:3], chat=False, ticked=task), ("Neon", []))
+                self.assertEqual(self.free(files, self.EN), ("Auto", []))
+            with mock.patch.object(core, "_load", lambda n, d: files.get(n, d)), mock.patch.object(core, "_save", files.__setitem__):
+                core.set_usable("Neon", True)
+            self.assertEqual(self.free(files, self.EN)[1], ["Deeper analysis, Neon"], task)
+
+    def test_staying_on_auto_is_reported_every_time(self):
+        for menu, want, told in ((self.EN, "strongest", True), (self.EN, "fastest", True), (self.EN, "auto", False), (self.NEW, "strongest", True)):
+            files = {}
+            for _ in range(3):
+                auto = []
+                self.free(files, menu, want, auto=auto)
+                self.assertEqual(auto, ["model"] if told else [], (menu[0], want))
+        auto = []
+        self.free({}, self.EN[1:3], chat=False, auto=auto)
+        self.free({"models.json": {"Helium": True, "Neon": True}}, self.EN, ticked=2, auto=auto)
+        self.assertEqual(auto, [])
+
+    def test_free_account_updated_from_an_older_version(self):
+        files = {"models.json": {"Auto": True, "Helium": True}, "tops.json": {"strongest": "Helium"}}
+        self.assertEqual(self.free(files, self.EN), ("Auto", []))
+        self.assertEqual(files["tops.json"]["chat strongest"], "Auto")
+
+    def test_paid_account_uses_models_seen_in_either_mode(self):
+        for files in ({"efforts.json": {"high": "High"}}, {"chat_models.json": {"Neon": True}}):
+            files["models.json"] = {"Auto": True, "Neon": True}
+            self.assertEqual(self.free(files, self.EN)[1], ["Deeper analysis, Neon"])
+        files = {"models.json": {"Helium": True, "Neon": True}}
+        self.assertEqual(self.free(files, self.EN, ticked=1)[1], ["Deeper analysis, Neon"])
+        files = {"models.json": {"Auto": True}}
+        with mock.patch.object(core, "_load", lambda n, d: files.get(n, d)), mock.patch.object(core, "_save", files.__setitem__):
+            core.set_usable("Neon", True)
+        self.assertEqual(self.free(files, self.EN)[1], ["Deeper analysis, Neon"])
+
+    def test_auto_is_not_a_model_name_in_english(self):
+        self.assertEqual([core._named(x) for x in self.EN], [False, True, True, True])
+        self.assertEqual([core._named(x) for x in self.NEW], [False, True, True, True])
+        can = {"Auto": True, "Helium": True, "Neon": True}
+        self.assertEqual((core.tier(self.EN, "fastest", can), core.tier(self.EN, "strongest", can)), (self.EN[1], self.EN[2]))
+        self.assertEqual(core.tier(self.EN, "fastest", {"Auto": True}), self.EN[0])
+        self.assertEqual([core._named(x) for x in ("Auto", "自動", "4 Neon")], [False, False, True])
+
     def test_switch_model_is_confirmed_on_screen(self):
         files, old = self.choose("fastest", "Helium 高")
         self.assertEqual(old, "Neon")
-        self.assertEqual(files["tops.json"]["fastest"], "Helium")
+        self.assertEqual(files["tops.json"]["chat fastest"], "Helium")
         files, old = self.choose("Carbon", "C 高")
         self.assertEqual(old, "Neon")
         for same in ("Neon 高", "模型", ""):
@@ -595,7 +683,7 @@ class Pick(unittest.TestCase):
             self.assertNotIn("misses.json", files)
         files, err = self.choose("Carbon", "Neon 高")
         self.assertIsInstance(err, Unavailable)
-        self.assertEqual(files["misses.json"], {"Carbon": 1})
+        self.assertEqual(files["misses.json"], {"chat Carbon": 1})
 
     def test_slow_effort_menu_is_reopened(self):
         opts = [mock.Mock() for _ in range(3)]
@@ -1081,7 +1169,7 @@ class Jobs(unittest.TestCase):
         with mock.patch.object(core, "_current", lambda _: "Neon 高"), \
              mock.patch.object(core, "_open_menu", side_effect=AssertionError("不該開選單")):
             self.assertEqual(core.select_model(ui, "Neon"), "Neon")
-            core._save("tops.json", {"strongest": "4 Neon"})
+            core._save("tops.json", {"chat strongest": "4 Neon"})
             self.assertEqual(core.select_model(ui, "strongest"), "4 Neon")
         with mock.patch.object(core, "_current", lambda _: "4 Carbon"), \
              mock.patch.object(core, "_open_menu", side_effect=RuntimeError("開了選單")):
@@ -1490,6 +1578,17 @@ class PicturesNotDrawn(unittest.TestCase):
         self.assertEqual(self.count(tucked=False, drawn=True), one)
         with mock.patch.object(core, "media", return_value=dict(one, images=0)):
             self.assertEqual(self.count(tucked=False, drawn=True), dict(one, images=0))
+
+    def test_window_left_open_is_reported_when_counting_again(self):
+        said, ui = [], mock.Mock(ident=lambda e: e, all=lambda pred, root=None: [])
+        @contextlib.contextmanager
+        def out(ui, log):
+            yield
+            log("沒縮回去")
+        with mock.patch.object(core, "UI", return_value=ui), mock.patch.object(core, "_go"), mock.patch.object(core, "lock", lambda timeout=None: contextlib.nullcontext()), mock.patch.object(core, "SHOW_WAIT", 0), \
+                mock.patch.object(core, "_minimized", return_value=False), mock.patch.object(core, "_screen_locked", return_value=False), mock.patch.object(ax, "unminimized", out):
+            core._media_after({"media_before": {"images": 0}}, show=True, log=said.append)
+        self.assertEqual(said, ["沒縮回去"])
 
     def test_reply_that_is_only_a_picture_is_code_7(self):
         for reply, code in (("\ufffc", 7), ("- 蘋果\n- 香蕉", 0)):
@@ -2577,6 +2676,10 @@ class Permission(unittest.TestCase):
             self.assertTrue(any(f"「{p}」" in hint or f'"{p}"' in hint for p in place), hint)
         self.assertTrue(card.ICON.is_file())
         self.assertIn(ax.app_name("/System/Applications/Utilities/Terminal.app"), ("終端機", "Terminal", "ターミナル"))
+        self.assertEqual(ax.app_name("/System/Applications/Nothing Here.app"), "Nothing Here")
+        for lang, name in (("zh-Hant-TW", "終端機"), ("ja-JP", "ターミナル"), ("en-US", "Terminal")):
+            with mock.patch("Foundation.NSLocale", mock.Mock(preferredLanguages=lambda: [lang])):
+                self.assertEqual(ax.app_name("/System/Applications/Utilities/Terminal.app"), name)
         self.assertNotIn("裡執行", card.texts("/Applications/gemcue.app", "gemcue")[1])
 
     def test_app_build_calls_itself_without_dash_m(self):
@@ -3110,7 +3213,7 @@ class LockSweep(unittest.TestCase):
         def rows(ui):
             ui.op("rows"); ui.main()
             return [SweepGemini.E("AXButton", "sidebar.conversation.c1", "t")]
-        with mock.patch.object(core, "UI", return_value=g), mock.patch.object(core, "_choose", lambda ui, *a: ui.by_id("menu")), \
+        with mock.patch.object(core, "UI", return_value=g), mock.patch.object(core, "_choose", lambda ui, *a, **k: ui.by_id("menu")), \
                 mock.patch.object(core, "_current", return_value="Neon"), mock.patch.object(core, "_rows", rows), \
                 mock.patch.object(core, "_answer_card", return_value=None), mock.patch.object(core, "copy_reply", return_value="答案"), \
                 mock.patch.object(core, "_screen", return_value="整頁"), mock.patch("gemcue.ax.screen_locked", side_effect=lambda: g.locked):
@@ -3213,7 +3316,7 @@ class WindowStaysDown(unittest.TestCase):
         g, free_at = WindowGemini(self.clk, stage), self.clk[0] + busy_for
         g.mini, g.hid = not hidden, hidden
 
-        def choose(ui, want, effort, old, given=(), spent=None):
+        def choose(ui, want, effort, old, given=(), spent=None, chat=True, auto=None):
             if want == ui.model:
                 return
             if core._minimized(ui):
@@ -3253,6 +3356,21 @@ class WindowStaysDown(unittest.TestCase):
                 self.assertEqual((rc, len(g.sent), g.shown, g.hid, g.mini), (0, 1, shown, True, False))
         g, rc = self.send(model="Carbon", hidden=True, front=ax.BUNDLE)
         self.assertEqual((rc, g.hid), (0, False))
+
+    def test_window_is_put_back_even_if_the_first_try_is_ignored(self):
+        for ignored, tries, warned in ((0, 1, False), (3, 4, False), (99, 8, True)):
+            state, sets, said = {"AXMinimized": True}, [], []
+            def put(e, k, v):
+                sets.append(v)
+                if len(sets) == 2 and ignored:
+                    raise DeskError("剛好沒回應")
+                if v is False or len(sets) - 1 > ignored:
+                    state[k] = v
+            ui = mock.Mock(attr=lambda e, k: state.get(k), set=put, wait=lambda fn, *a: fn())
+            with mock.patch.object(ax, "hidden", return_value=False), mock.patch.object(ax, "front_bundle", return_value="com.example.app"), mock.patch.object(ax.time, "sleep"):
+                with ax.unminimized(ui, said.append, idle=lambda: 999):
+                    self.assertFalse(state["AXMinimized"])
+            self.assertEqual((sets, state["AXMinimized"], len(said)), ([False] + [True] * tries, not warned, 1 + warned))
 
     def test_failing_after_restore_backs_off(self):
         def busy(*a, **k):
@@ -3328,6 +3446,11 @@ class FreeAccount(unittest.TestCase):
                     self.assertIn("model", res["gemini_decided"])
                     self.assertIsNone(self.jobs[0]["model"])
                     self.assertTrue(any("自動決定" in x or "Gemini decides" in x for x in logs))
+
+    def test_staying_on_auto_is_told_on_every_job(self):
+        out, sent, opened, logs = self.run_with([self.AUTO, "深入分析、Neon"], "strongest", None, given=("model",), times=3)
+        self.assertEqual(([(rc, r["gemini_decided"]) for r, rc in out], len(sent), opened), ([(0, ["model"])] * 3, 3, 1))
+        self.assertEqual(([j["model"] for j in self.jobs], sum("對話模式目前是" in x for x in logs)), ([None] * 3, 3))
 
     def test_asked_for_is_refused(self):
         for given, model in ((("effort",), "strongest"), (("model",), "neon"), (("model",), "strongest")):
@@ -3725,6 +3848,65 @@ class Wording(unittest.TestCase):
         self.assertIn("檔案與音訊", tools["gemcue_fetch"])
         self.assertIn("先問使用者", cli.build().epilog)
         self.assertIn("先問過使用者", self.help_of(cli.cmd_wait))
+
+
+class OtherLanguages(unittest.TestCase):
+    TITLES = ("%1$@ - %2$@", "%1$@ \u2014 %2$@", "%1$@ \u2013 %2$@", "%1$@\u2013%2$@", "%1$@\xa0\u2013 %2$@", "%1$@\xa0\u2013\xa0%2$@", "%1$@\xa0\u2014 %2$@", "%1$@: %2$@",
+              "%1$@ (%2$@)", "%1$@\u200f \u2013 %2$@", "\u201e%1$@\u201c \u2013 %2$@", "\u202b%1$@ \u200f\u2014 %2$@")
+    ROWS = ("%1$@, %2$@", "%1$@\uff0c%2$@", "%1$@\u3001%2$@", "\u201c%1$@\u201d\uff0c%2$@", "\u300c%1$@\u300d\uff0c%2$@", "%2$@, %1$@", "%1$@\u060c %2$@", '\u202b"%1$@"\u060c %2$@',
+            "%1$@,\u200f %2$@", "%1$@ \u0938\u094d\u0925\u093f\u0924\u093f: %2$@")
+    NAMES = ("Folder Task Management", "\u201cQuoted\u201d start", "A - B \u2014 C, D", "\u5be9\u67e5\uff0c\u7b2c\u4e8c\u7248", "(1) x")
+
+    def speak(self, title=None, row=None):
+        keys = {"OMNICHAT_WINDOW_TITLE_WITH_SUBTITLE_FORMAT": title, "SIDEBAR_ROW_TASK_BADGE_ACCESSIBILITY_LABEL": row, "SIDEBAR_ROW_NEW_BADGE_ACCESSIBILITY_LABEL": row}
+        return mock.patch.object(ax, "_tables", return_value=[{k: v for k, v in keys.items() if v}])
+
+    def ui(self, window, rows=()):
+        tree = {"win": {"AXRole": "AXWindow", "AXTitle": window, "AXChildren": ["side"]}, "side": {"AXRole": "AXOutline", "AXVisibleRows": [f"r{i}" for i in range(len(rows))]}}
+        for i, (ident, label, on) in enumerate(rows):
+            tree[f"r{i}"] = {"AXRole": "AXRow", "AXChildren": [f"b{i}"]}
+            tree[f"b{i}"] = {"AXRole": "AXButton", "AXIdentifier": ident, "AXDescription": label, "AXSelected": True if on else None}
+        ui = UI.__new__(UI)
+        ui.app = "app"
+        ui.attr = lambda e, k: ["win"] if k == "AXWindows" else tree.get(e, {}).get(k)
+        ui.wait = lambda fn, timeout, what, every=0.3: fn() or self.fail(what)
+        return ui
+
+    def test_title_in_every_language(self):
+        with mock.patch.object(ax, "screen_locked", return_value=False):
+            for f in self.TITLES:
+                for name in self.NAMES:
+                    with self.speak(f), self.subTest(f, name=name):
+                        self.assertEqual(self.ui(f.replace("%1$@", "Gemini").replace("%2$@", name)).title(), name)
+
+    def test_title_without_the_format(self):
+        with mock.patch.object(ax, "screen_locked", return_value=False), self.speak():
+            for sep in (" - ", " \u2014 ", "\xa0\u2013 ", "\u2013", ": "):
+                self.assertEqual(self.ui(f"Gemini{sep}\u201cQuoted\u201d start").title(), "\u201cQuoted\u201d start")
+            self.assertEqual(self.ui("Gemini").title(), "Gemini")
+            self.assertEqual(self.ui("\u2068Gemini\u2069 - \u061cName\u2069").title(), "Name")
+            self.assertFalse(core.same_chat("", ""))
+
+    def test_row_with_a_state_in_every_language(self):
+        for f in self.ROWS:
+            for name in self.NAMES:
+                with self.speak(row=f), self.subTest(f, name=name):
+                    label = f.replace("%1$@", name).replace("%2$@", "busy")
+                    self.assertTrue(core.same_chat(label, name))
+                    self.assertTrue(core.same_chat(name, name))
+                    self.assertFalse(core.same_chat(label, "Another chat"))
+                    self.assertFalse(core.same_chat(label, name + " 2"))
+
+    def test_untitled_chat_uses_the_whole_prompt(self):
+        with mock.patch.object(ax, "screen_locked", return_value=False), self.speak("%1$@ \u2014 %2$@", "%1$@, %2$@"):
+            title = self.ui("Gemini \u2014 First line\n\nSecond line").title()
+            self.assertTrue(core.same_chat("First line\n\nSecond line", title))
+            self.assertTrue(core.same_chat("First line\n\nSecond line, In progress", title))
+
+    def test_new_chat_is_found_in_english(self):
+        rows = [("", "Library", False), ("sidebar.conversation.c_1", "Folder Task Management, In progress", True)]
+        with mock.patch.object(ax, "screen_locked", return_value=False), self.speak("%1$@ \u2014 %2$@", "%1$@, %2$@"):
+            self.assertEqual(core._chat_id(self.ui("Gemini \u2014 Folder Task Management", rows), set()), "sidebar.conversation.c_1")
 
 
 class StillPicture(unittest.TestCase):
@@ -4490,10 +4672,36 @@ class Media(unittest.TestCase):
             self.idents = idents
 
         def ident(self, e):
-            return e
+            return None if isinstance(e, tuple) else e
+
+        def role(self, e):
+            return e[0] if isinstance(e, tuple) else "AXButton"
+
+        def label(self, e):
+            return e[1] if isinstance(e, tuple) else ""
 
         def all(self, pred, root=None):
             return [e for e in self.idents if pred(e)]
+
+    def test_counts_image_cards_without_an_identifier(self):
+        from gemcue import fetch
+        for word in ("生成的圖像", "Generated image"):
+            card = ("AXButton", word)
+            ui = self.FakeUI([("AXHeading", word), ("AXTextArea", ""), card, ("AXButton", "Regenerate"), "copy-button", card, "tab_stop_rich_image_card_0"])
+            self.assertEqual(core.media(ui), {"images": 3, "files": 0, "audio": 0})
+            g = fetch.Grab.__new__(fetch.Grab)
+            g.ui = ui
+            self.assertEqual(g.cards(), [card, card, "tab_stop_rich_image_card_0"])
+            with mock.patch.object(fetch.time, "sleep"):
+                self.assertEqual(fetch.plan(g.idents(), 1, 2, 3), [(1, 1, 0), (2, 1, 1)])
+
+    def test_zero_is_counted_again_only_when_the_chat_is_its_own(self):
+        from gemcue import fetch
+        st = {"id": "a", "chat": "c1", "media_before": {"images": 0}, "attachments": {"images": 0}}
+        for others, change, again in (([], {}, True), ([{"id": "b", "chat": "c2"}], {}, True), ([{"id": "b", "chat": "c1"}], {}, False), ([], {"attachments": {"images": 1}}, False),
+                                      ([], {"attachments": None}, True), ([], {"media_before": None}, False), ([], {"media_before": {"images": 2}}, False), ([], {"attachments": {"images": None}}, False), ([], {"recounted": True}, False)):
+            with mock.patch.object(core, "jobs", return_value=[st, *others]):
+                self.assertIs(fetch._count_again({**st, **change}), again, (others, change))
 
     def test_counts_merged_image_cards_and_files(self):
         ui = self.FakeUI(["copy-button", "tab_stop_rich_image_card_0-tab_stop_rich_image_card_1-tab_stop_rich_image_card_2",
@@ -4852,6 +5060,9 @@ class FetchScreen(unittest.TestCase):
         def press(self, e, w, quick=False):
             e["do"]()
 
+        def fresh(self):
+            pass
+
         def wait(self, fn, t, what, every=0):
             for _ in range(5):
                 r = fn()
@@ -4998,6 +5209,7 @@ class FetchScreen(unittest.TestCase):
         with mock.patch.object(core, "_media_after", return_value={"images": 1, "files": 0, "audio": 0}):
             out, _, st, _ = self.run_([self.C], 0, 1, att=False)
         self.assertEqual((out[0], len(out[1]), st["attachments"]["fetched"]), (0, 1, {"images": 1}))
+        self.assertTrue(st["recounted"])
         with mock.patch.object(core, "_media_after", return_value=None):
             out, *_ = self.run_([self.C], 0, 1, att=False)
         self.assertEqual((out[1], self.res["attachments"]), ([], None))
@@ -5146,6 +5358,118 @@ class FetchScreen(unittest.TestCase):
     def test_tidy_error_still_closes_editor(self):
         out, g, _, _ = self.run_([self.C] * 2, 1, 1, menuerr=True)
         self.assertIsNone(g.ed)
+
+    def test_save_finds_the_button_again_and_presses_again(self):
+        F, home = self.F, Path("/h")
+        for works_at, fine in ((1, True), (2, True), (3, True), (9, False)):
+            clk, pressed, stale = [0.0], [], []
+            g = F.Grab.__new__(F.Grab)
+            g.ui, g.say = self.UI(False), lambda m: None
+            g.direct, g.straight = lambda card: "下載", lambda card, action: kids(lambda: stale.append(1))
+            kids = lambda do: {"kids": [{"id": F.WHERE_POPUP, "AXValue": F.shown_name(home / "Downloads")}, {"id": "saveAsNameTextField", "AXValue": "a.png"}, {"id": "OKButton", "do": do}]}
+            g.panel = lambda: None if len(pressed) >= works_at else kids(lambda: pressed.append(1))
+            with mock.patch.object(F.time, "monotonic", lambda: clk[0]), mock.patch.object(F.time, "sleep", lambda s: clk.__setitem__(0, clk[0] + s)):
+                try:
+                    out = g.save({}, "gemcue-x", home=home)
+                except DeskError as e:
+                    out = e
+            self.assertEqual((out == (home / "Downloads", "gemcue-x"), len(pressed), stale), (fine, min(works_at, 3), []))
+
+    def test_saved_slowly_is_not_a_name_conflict(self):
+        F, home = self.F, Path("/h")
+        for asks_after, fine in ((2, True), (1, False)):
+            clk, pressed = [0.0], []
+            g = F.Grab.__new__(F.Grab)
+            g.ui, g.say = self.UI(False), lambda m: None
+            g.direct, g.straight = lambda card: "下載", lambda card, action: g.panel()
+            def panel():
+                kids = [{"id": F.WHERE_POPUP, "AXValue": F.shown_name(home / "Downloads")}, {"id": "saveAsNameTextField", "AXValue": "a.png"}, {"id": "OKButton", "do": lambda: pressed.append(1)}]
+                return {"kids": kids + [{"r": "AXButton", "l": "取代", "do": lambda: self.fail("不能按取代")}] * (len(pressed) >= asks_after)}
+            g.panel, g.mine = panel, True
+            with mock.patch.object(F.time, "monotonic", lambda: clk[0]), mock.patch.object(F.time, "sleep", lambda s: clk.__setitem__(0, clk[0] + s)):
+                try:
+                    out = g.save({}, "gemcue-x", home=home)
+                except DeskError as e:
+                    out = e
+            self.assertEqual((out == (home / "Downloads", "gemcue-x"), len(pressed), g.mine), (fine, asks_after, True))
+
+    def test_panel_closing_during_the_press_is_not_an_error(self):
+        F, home, left = self.F, Path("/h"), [1]
+        g = F.Grab.__new__(F.Grab)
+        g.ui, g.say = self.UI(False), lambda m: None
+        def gone():
+            left.clear()
+            raise DeskError("AXError -25202")
+        g.panel = lambda: {"kids": [{"id": F.WHERE_POPUP, "AXValue": F.shown_name(home / "Downloads")}, {"id": "saveAsNameTextField", "AXValue": "a.png"}, {"id": "OKButton", "do": gone}]} if left else None
+        g.direct, g.straight = lambda card: "下載", lambda card, action: g.panel()
+        with mock.patch.object(F.time, "sleep"):
+            self.assertEqual(g.save({}, "gemcue-x", home=home), (home / "Downloads", "gemcue-x"))
+
+    def test_folder_permission_is_waited_for(self):
+        F, said, answer = self.F, [], threading.Event()
+        self.addCleanup(answer.set)
+        class Asked:
+            def __init__(s, *a): pass
+            def iterdir(s):
+                answer.wait(10)
+                return iter([1])
+        t = time.monotonic()
+        with mock.patch.object(F, "Path", Asked):
+            self.assertIsNone(F.readable("/x", "文件", said.append, 0.2))
+            self.assertLess(time.monotonic() - t, 2)
+            self.assertIn("允許", said[0])
+            threading.Timer(0.05, answer.set).start()
+            self.assertTrue(F.readable("/x", "文件", said.append, 5))
+        self.assertEqual(len(said), 1)
+        with mock.patch.object(F.Path, "iterdir", side_effect=PermissionError):
+            self.assertIs(F.readable("/x", "文件", said.append, 5), False)
+        self.assertTrue(F.readable("/沒有這個資料夾", "文件", said.append, 5))
+
+    def test_nothing_is_saved_without_folder_permission(self):
+        F = self.F
+        with mock.patch.object(F, "readable", return_value=False), mock.patch.object(F, "host_app", return_value="/Applications/Some Agent.app"):
+            out, g, _, home = self.run_([self.C], 0, 1)
+        self.assertIsInstance(out, DeskError)
+        for word in ("檔案與檔案夾", "Some Agent", F.shown_name(home)):
+            self.assertIn(word, str(out))
+        self.assertEqual((g.log, g.pn, list(home.iterdir())), (["按取消"], None, []))
+        with mock.patch.object(F, "readable", return_value=None):
+            out, g, _, home = self.run_([self.C], 0, 1)
+        self.assertEqual((out, self.res["left"], g.log, g.pn, list(home.iterdir())), ((7, []), 1, ["按取消"], None, []))
+        self.assertIn("允許", self.res["stopped"])
+
+    def test_stop_signal_while_macos_asks(self):
+        reads = []
+        def asked(*a):
+            reads.append(1)
+            raise SystemExit(143)
+        with mock.patch.object(self.F, "readable", asked):
+            out, g, _, home = self.run_([self.C], 0, 1)
+        self.assertIsInstance(out, SystemExit)
+        self.assertEqual((len(reads), g.log, g.pn, g.ed, list(home.iterdir())), (1, ["按取消"], None, None, []))
+
+    def test_save_folder_is_known_in_every_language(self):
+        F, home = self.F, Path("/h")
+        english = lambda p: Path(p).name
+        with mock.patch.object(F, "shown_name", english):
+            to = F.folders(home)
+            for d, names in (("Documents", "文件 文稿 書類 문서 Documents Dokumente"), ("Downloads", "下載項目 下载 ダウンロード 다운로드 Downloads Téléchargements"), ("Desktop", "桌面 デスクトップ 데스크탑 Desktop Schreibtisch")):
+                for name in names.split():
+                    self.assertEqual(to.get(name), home / d, name)
+            self.assertEqual(to["h"], home)
+            self.assertNotIn("圖片", to)
+        with mock.patch.object(F, "folder_names", return_value={}):
+            self.assertEqual(len(F.folders(home)), 4)
+
+    def test_panel_is_cancelled_in_any_language(self):
+        gone = []
+        g = self.F.Grab.__new__(self.F.Grab)
+        g.ui, g.mine, g.opening = self.UI(False), True, False
+        g.menu, g.editing = lambda: (None, []), lambda: None
+        g.panel = lambda: None if gone else {"kids": [{"id": "OKButton", "r": "AXButton", "l": "Sichern", "do": lambda: self.fail("不能按儲存")}, {"id": "CancelButton", "r": "AXButton", "l": "Abbrechen", "do": lambda: gone.append(1)}]}
+        with mock.patch.object(self.F.time, "sleep"):
+            g.tidy()
+        self.assertEqual((gone, g.mine), ([1], False))
 
     def test_save_panel_elsewhere_cancels(self):
         F = self.F

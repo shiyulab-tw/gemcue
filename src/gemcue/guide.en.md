@@ -65,6 +65,7 @@ Add `--for` to every job to say what kind of work it is. When the model and thin
 - Order of precedence: what the user said this time (`--model`, `--effort`) > the project's `.gemcue.toml` > preferences set with `gemcue config` > the table. Without `--for`, the machine default (`gemcue config default`) comes last.
 - Task mode (folders, images, media, PDF) has no thinking level; levels from the table and preferences are skipped, and on a new job an explicit `--effort` is ignored too. Do not pass `--effort` when continuing a Task mode job with `-c`.
 - On free accounts Gemini picks the model and thinking level. Values that come from defaults, project settings or `--for` do not block the job: it is sent anyway, and `gemini_decided` in the result lists what Gemini decided. Only an explicit `--model` or `--effort` returns exit code 5.
+- On paid accounts, if Chat mode is set to Auto and gemcue has not yet seen the user pick another model there, "fastest" and "strongest" also fall back to Gemini deciding the model, and `gemini_decided` lists `model`. Ask the user to pick the model they want once in Gemini's Chat mode; from the next job on, "fastest" and "strongest" work as described above.
 - When a job fits none of the rows, use `long`, and report the model actually used (`model` in the JSON).
 - If the user says "always review code with model X from now on", set it: `gemcue config code --model NAME --effort high`. `gemcue config` lists the current settings.
 
@@ -94,7 +95,7 @@ Add `--json` (same as `--output-format json`). Every subcommand supports `--json
 - `approved`: confirmation prompts the tool clicked for the user, with the command text and time
 - `asking`: the text of a prompt the tool does not recognize and left waiting
 - `held_back`: files that look like secrets and were not sent
-- `gemini_decided`: what this account cannot choose and Gemini decided instead (`model`, `effort`). When present, do not claim the job used a specific model or thinking level
+- `gemini_decided`: what Gemini decided on its own (`model`, `effort`), because this account cannot choose or because Chat mode is set to Auto. When present, do not claim the job used a specific model or thinking level
 - `model_unavailable`: models that were wanted but are not available right now, with the reason Gemini gives (usually when the usage limit resets). The job used the one in `model` instead; tell the user
 - `backup`: where the originals were saved before writing back
 - `model`, `folder`, `stage`, `seconds`. Once another job is sent from the same project, the folder that `stage` points to holds that job's files instead. To get the original job's files, run `gemcue wait --job ID` and use the new `stage` path in its result

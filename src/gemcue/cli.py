@@ -272,7 +272,7 @@ def cmd_models(argv):
     from . import core
     if a.lock or a.unlock:
         core.set_usable(a.lock or a.unlock, not a.lock)
-        locked = sorted(m for m, ok in core.usable().items() if not ok)
+        locked = sorted({m for f in ("models.json", "chat_models.json") for m, ok in core.usable(f).items() if not ok})
         print(dump({"status": "ok", "unavailable": locked}) if a.json else
               T("不能用的模型：", "Unavailable models: ", "使えないモデル：") + (sep().join(locked) or T("無", "none", "なし")))
         return 0
@@ -838,7 +838,7 @@ def _skill_dirs(remove):
 
 
 STATE_ITEMS = ("backup", "blank", "changed", "jobs", "lock", "queue", "stash",
-               *(f"{n}.json" for n in ("asked_access", "choice", "config", "connect", "draft", "efforts", "misses", "models", "nochoice", "not_sent",
+               *(f"{n}.json" for n in ("asked_access", "chat_models", "choice", "config", "connect", "draft", "efforts", "misses", "models", "nochoice", "not_sent",
                                        "paused", "setup", "slots", "tiers", "titles", "tops")))
 
 

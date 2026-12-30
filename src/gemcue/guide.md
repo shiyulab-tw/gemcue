@@ -65,6 +65,7 @@ folder = "."       # 任務模式沒給 --folder 時附上的資料夾，相對�
 - 決定順序：使用者這次講的（`--model`、`--effort`）> 專案的 `.gemcue.toml` > 使用者用 `gemcue config` 設的偏好 > 上表。沒加 `--for` 時，最後用全機預設（`gemcue config default`）。
 - 任務模式（資料夾、圖片、影音、PDF）沒有思考程度，表上的和偏好裡的都會略過；送新件時明講的 `--effort` 也會略過。用 `-c` 接續任務模式的件不要帶 `--effort`。
 - 免費帳號由 Gemini 自動決定模型與思考程度。來自預設、專案設定或 `--for` 的值選不了時照樣送出，結果的 `gemini_decided` 會列出由 Gemini 決定的項目；明講 `--model` 或 `--effort` 才會回結束碼 5。
+- 付費帳號的對話模式選著「自動」，而且 gemcue 還沒看過使用者在那裡選別的模型時，指定「最快」「最強」也會由 Gemini 決定模型，`gemini_decided` 一樣會列出 `model`。請使用者在 Gemini 的對話模式選一次想用的模型，下一件就會照「最快」「最強」挑。
 - 不屬於上表任何一種時用 `long`，回報時寫出實際用的模型（JSON 的 `model`）。
 - 使用者說「之後審程式碼都用某某模型」，就幫他設：`gemcue config code --model 名稱 --effort high`。`gemcue config` 列出目前的設定。
 
@@ -94,7 +95,7 @@ folder = "."       # 任務模式沒給 --folder 時附上的資料夾，相對�
 - `approved`：工具替使用者按過哪些確認視窗，含指令原文與時間
 - `asking`：停在工具認不得的確認視窗，這是框裡的文字
 - `held_back`：看起來像金鑰、沒有送出的檔案
-- `gemini_decided`：這個帳號不能選、由 Gemini 自動決定的項目（`model`、`effort`）。有這一欄時，不要說這件用了指定的模型或思考程度
+- `gemini_decided`：由 Gemini 自動決定的項目（`model`、`effort`），原因是這個帳號不能選，或對話模式選著「自動」。有這一欄時，不要說這件用了指定的模型或思考程度
 - `model_unavailable`：想用但現在不能用的模型，與 Gemini 寫的原因（多半是額度幾點重設）。這一件改用了 `model` 寫的那個，要告訴使用者
 - `backup`：寫回前原檔存在這裡
 - `model`、`folder`、`stage`、`seconds`。`stage` 指向的資料夾在同一個專案送出下一件後，內容會替換為下一件的檔案。要取得原本這一件的檔案，請執行 `gemcue wait --job 件號`，改用結果中新的 `stage` 路徑

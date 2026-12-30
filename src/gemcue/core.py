@@ -9,7 +9,7 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 from . import files, system
-from .ax import UI, borrowed_clipboard, names
+from .ax import UI, borrowed_clipboard, names, plain, second
 from .markdown import from_html
 from .errors import Busy, ChatUnknown, Declined, DeskError, HistoryOff, Incomplete, Locked, NeedsInput, NeedWindow, NoChoice, NoSpare, NoticeOpen, NothingPending, NotReady, NotRunning, Refused, Sandboxed, Stuck, Timeout, Unavailable, UsageError, UsageLimit, T, internal, sep
 
@@ -330,6 +330,11 @@ def _key(label):
     return _load("titles.json", {}).get(parts[0], parts[0]) if len(parts) > 1 else parts[0] if parts else label
 
 
+def _named(label):
+    parts, key = [p.strip() for p in re.split(r"[、,，]\s*", label) if p.strip()], _key(label)
+    return bool(_NAME.fullmatch(key)) and (key != parts[0] or key[0].isdigit())
+
+
 def _spent(labels):
     pairs = [[x.strip() for x in re.split(r"[、,，]\s*", label, maxsplit=1)] for label in labels]
     pairs = [p for p in pairs if len(p) == 2]
@@ -356,21 +361,35 @@ def pick(options, want):
     return hit[0]
 
 
-def usable():
-    m = _load("models.json", {})
+def usable(name="models.json"):
+    m = _load(name, {})
     return {**{_bare(k): v for k, v in m.items()}, **m}
 
 
-def set_usable(model, ok):
+def usable_in(chat, free=True):
     m = usable()
-    if m.get(model) != ok:
-        _save("models.json", {**m, model: ok})
+    if not chat:
+        return m
+    if free and not any(k in _load("efforts.json", {}) for k in EFFORTS):
+        m = {k: v for k, v in m.items() if v is not True}
+    return {**m, **usable("chat_models.json")}
 
 
-def tier(labels, want):
-    ok = usable()
+def set_usable(model, ok, chat=None, keep=False):
+    new = False
+    for name, on in (("models.json", ok or chat is not True), ("chat_models.json", chat is not False)):
+        m = usable(name)
+        if on and m.get(model) != ok:
+            _save(name, {**m, model: ok})
+            new = True
+    if new and not keep and _load("tops.json", {}):
+        _save("tops.json", {})
+
+
+def tier(labels, want, ok=None):
+    ok = usable() if ok is None else ok
     good = [x for x in labels if ok.get(_key(x)) is True]
-    good = [x for x in good if _NAME.fullmatch(_key(x))] or good
+    good = [x for x in good if _named(x)] or good
     if not good:
         return None
     return good[0] if want == "fastest" else good[-1]
@@ -516,7 +535,7 @@ def resolve(kind, model, effort, task):
 
 def _had_choice():
     seen = _load("efforts.json", {})
-    return len(usable()) >= 2 or any(k in seen for k in EFFORTS)
+    return len({**usable(), **usable("chat_models.json")}) >= 2 or any(k in seen for k in EFFORTS)
 
 
 def _still_none(kind):
@@ -541,25 +560,30 @@ def _none_seen(kind, on, save=False):
     return bool(on) and seen.get(kind) == now
 
 
-def select_model(ui: UI, want, spent=None, look=False):
-    key, on = _load("tops.json", {}).get(want) if want in TIERS else want, _current(ui) or ""
+def select_model(ui: UI, want, spent=None, look=False, chat=True, auto=None):
+    mode, auto = "chat " if chat else "task ", [] if auto is None else auto
+    top, tops = mode + want, _load("tops.json", {})
+    key, on = tops.get(top) if want in TIERS else want, _current(ui) or ""
     word = (key or "").split()[-1].lower() if key else ""
     if not look and (len(word) >= 3 or not word.isascii()) and re.search(rf"(?<![a-z0-9]){re.escape(word)}(?![a-z0-9])", on.lower()):
+        if want in TIERS and key == tops.get("auto"):
+            auto.append("model")
         return _key(key)
     none = NoChoice(T("這個帳號不能選模型，由 Gemini 自動決定。拿掉 --model 重送就好", "This account cannot choose a model; Gemini decides. Send again without --model", "このアカウントではモデルを選べず、Gemini が自動で決めます。--model を外してもう一度送ってください"))
     if _none_seen("model", on):
         raise none
-    btns, _ = _open_menu(ui)
+    btns, think = _open_menu(ui)
     labels = [ui.label(b) for b in btns]
     if len(labels) < 2 and _had_choice():
         _close_menu(ui, labels)
         time.sleep(1)
-        btns, _ = _open_menu(ui)
+        btns, think = _open_menu(ui)
         labels = [ui.label(b) for b in btns]
     if len(labels) >= 2:
         _seen_again(ITEMS)
     gone = _spent(labels)
-    old = next((_key(x) for x, e in zip(labels, btns) if ui.attr(e, "AXSelected")), None)
+    ticked = next((x for x, e in zip(labels, btns) if ui.attr(e, "AXSelected")), None)
+    old, free = ticked and _key(ticked), not think and not (ticked and _named(ticked))
     try:
         if len(labels) < 2 and (want in TIERS or not any(want.strip().lower() in x.lower() for x in labels)):
             if _had_choice() and not _still_none(ITEMS):
@@ -568,9 +592,10 @@ def select_model(ui: UI, want, spent=None, look=False):
             _none_seen("model", on, save=True)
             raise none
         if old:
-            set_usable(old, True)
+            set_usable(old, True, chat)
         if want in TIERS:
-            best, chosen = tier(labels, want), tier([x for x in labels if _key(x) not in gone], want)
+            can = usable_in(chat, free)
+            best, chosen = tier(labels, want, can), tier([x for x in labels if _key(x) not in gone], want, can)
             if best is not None and chosen is None:
                 raise UsageLimit(T(f"能用的模型現在都不能用，沒有送出。Gemini 顯示：「{gone[_key(best)]}」", f"None of the usable models are available right now; not sent. Gemini says: \"{gone[_key(best)]}\"",
                                    f"使えるモデルが現在すべて利用できないため、送信していません。Gemini の表示：「{gone[_key(best)]}」"))
@@ -580,8 +605,12 @@ def select_model(ui: UI, want, spent=None, look=False):
                                    f"「{_key(best)}」は現在利用できないため、ユーザーの設定に従って送信していません。Gemini の表示：「{gone[_key(best)]}」。待つか、「{_key(chosen)}」を使うかをユーザーに確認してください"))
             if chosen != best and spent is not None:
                 spent[_key(best)] = gone[_key(best)]
-            elif chosen is not None and not gone:
-                _save("tops.json", {**_load("tops.json", {}), want: _key(chosen)})
+            elif chosen is not None:
+                stay = not _named(chosen) and any(map(_named, labels))
+                if stay:
+                    auto.append("model")
+                if not gone:
+                    _save("tops.json", {**_load("tops.json", {}), top: _key(chosen), **({"auto": _key(chosen)} if stay else {})})
             if chosen is None:
                 _close_menu(ui, labels)
                 return old
@@ -590,7 +619,7 @@ def select_model(ui: UI, want, spent=None, look=False):
         key = _key(chosen)
         if key in gone:
             raise _used_up(key, gone[key])
-        ok = usable().get(key)
+        ok = usable_in(chat, free).get(key)
         if ok is False:
             raise Unavailable(T(f"「{key}」在這個帳號上不能用。升級方案後請跑 gemcue models --unlock \"{key}\"", f"\"{key}\" is not available on this account. After upgrading, run gemcue models --unlock \"{key}\"",
                                 f"「{key}」はこのアカウントでは使えません。プランを変更した後に gemcue models --unlock \"{key}\" を実行してください"))
@@ -613,10 +642,8 @@ def select_model(ui: UI, want, spent=None, look=False):
         now = _current(ui) or ""
         if word in now.lower() or (before and now and now.split()[:1] != before):
             _close_menu(ui, labels)
-            set_usable(key, True)
-            miss = _load("misses.json", {})
-            if key in miss:
-                _save("misses.json", {k: v for k, v in miss.items() if k != key})
+            set_usable(key, True, chat, keep=True)
+            _seen_again(mode + key)
             return old
         time.sleep(0.4)
     _close_menu(ui, labels)
@@ -625,17 +652,17 @@ def select_model(ui: UI, want, spent=None, look=False):
     on = next((x for x, e in zip(again, btns) if ui.attr(e, "AXSelected")), None)
     _close_menu(ui, again)
     if on == chosen:
-        set_usable(key, True)
-        _seen_again(key)
+        set_usable(key, True, chat, keep=True)
+        _seen_again(mode + key)
         return old
     miss = _load("misses.json", {})
-    miss[key] = miss.get(key, 0) + 1
-    if miss[key] < 2:
+    miss[mode + key] = miss.get(mode + key, 0) + 1
+    if miss[mode + key] < 2:
         _save("misses.json", miss)
         raise Unavailable(T(f"這次沒選到「{key}」，可能是介面太慢，下次會再試一次。Gemini 若開了升級網頁，可以直接關掉", f"Could not select \"{key}\" this time, possibly because the interface was slow. It will be tried again next time. If Gemini opened an upgrade page, just close it",
                             f"今回は「{key}」を選択できませんでした。画面の反応が遅かった可能性があります。次回もう一度試します。Gemini がアップグレードのページを開いた場合は、閉じて構いません"))
-    _save("misses.json", {k: v for k, v in miss.items() if k != key})
-    set_usable(key, False)
+    _save("misses.json", {k: v for k, v in miss.items() if k != mode + key})
+    set_usable(key, False, chat)
     raise Unavailable(T(f"連續兩次選不了「{key}」：目前方案多半沒有開放。已記住，之後不會再試。升級後跑 gemcue models --unlock \"{key}\"", f"Could not select \"{key}\" twice in a row; your plan most likely does not include it. Remembered; it will not be tried again. After upgrading, run gemcue models --unlock \"{key}\"",
                         f"「{key}」を 2 回続けて選択できませんでした。現在のプランに含まれていない可能性が高いです。記録したので、以後は試しません。プランを変更した後に gemcue models --unlock \"{key}\" を実行してください"))
 
@@ -756,12 +783,12 @@ def _list_models(ui):
             models = [{"name": _key(x), "label": x, "selected": bool(ui.attr(b, "AXSelected")), **({"unavailable": gone[_key(x)]} if _key(x) in gone else {})} for x, b in zip(labels, btns)]
             for m in models:
                 if m["selected"]:
-                    set_usable(m["name"], True)
+                    set_usable(m["name"], True, mode == "chat")
             efforts = [_key(ui.label(b)) for b in _effort_options(ui, think)] if think else []
             _close_menu(ui, labels)
             out.append({"mode": mode, "available": True, "models": models, "efforts": efforts})
-        ok = usable()
         for d in out:
+            ok = usable_in(d["mode"] == "chat", not d.get("efforts") and not any(m["selected"] and _named(m["label"]) for m in d.get("models", [])))
             for m in d.get("models", []):
                 m["usable"] = ok.get(m["name"])
             if d.get("models"):
@@ -947,7 +974,9 @@ def _buttons(ui: UI, rows):
 
 
 def same_chat(label, title):
-    return label == title or (label.startswith(title) and label[len(title):].lstrip()[:1] in ("，", ",", "、"))
+    label, title = plain(label), plain(title)
+    return bool(title) and (label == title or (label.startswith(title) and label[len(title):].lstrip()[:1] in ("，", ",", "、")) \
+        or second(label, title, "SIDEBAR_ROW_TASK_BADGE_ACCESSIBILITY_LABEL", "SIDEBAR_ROW_NEW_BADGE_ACCESSIBILITY_LABEL") is not None)
 
 
 def _row_on(ui, b):
@@ -1193,8 +1222,18 @@ def _make_slots(ui, todo, guard, log, done, away=False):
         log(T(f"{name} 好了（{n}/{len(todo)}）", f"{name} ready ({n}/{len(todo)})", f"{name} の準備ができました（{n}/{len(todo)}）"))
 
 
+CARD = "tab_stop_rich_image_card"
+
+
+def image_card(ui: UI, e):
+    i = ui.ident(e) or ""
+    if i:
+        return i if CARD in i else ""
+    return CARD if ui.role(e) == "AXButton" and ui.label(e) in names("CHAT_MESSAGE_IMAGE_GENERATION_BLOCK_GENERATED_IMAGE", "CHAT_MESSAGE_IMAGE_GENERATION_BLOCK_GENERATED_GIF") else ""
+
+
 MEDIA = {
-    "images": lambda i: i.count("tab_stop_rich_image_card"),
+    "images": lambda i: i.count(CARD),
     "files": lambda i: int(i == "generatedFilePreview.header.saveAsButton" or i.startswith("file_block")),
     "audio": lambda i: int(i == "audio_player_download_button"),
 }
@@ -1204,15 +1243,12 @@ MEDIA_LOCK = 5
 
 
 def media(ui: UI):
-    got = dict.fromkeys(MEDIA, 0)
-    for e in ui.all(lambda e: any(f(ui.ident(e) or "") for f in MEDIA.values())):
-        i = ui.ident(e) or ""
-        for k, f in MEDIA.items():
-            got[k] += f(i)
-    return got
+    tags = []
+    ui.all(lambda e: tags.append(ui.ident(e) or image_card(ui, e)))
+    return {k: sum(map(f, tags)) for k, f in MEDIA.items()}
 
 
-def _media_after(st, show=False):
+def _media_after(st, show=False, log=lambda m: None):
     from .ax import unminimized
     before = st.get("media_before")
     if before is None:
@@ -1222,7 +1258,7 @@ def _media_after(st, show=False):
             return None
         with lock(timeout=MEDIA_LOCK):
             ui = UI()
-            with unminimized(ui) if show else nullcontext():
+            with unminimized(ui, log) if show else nullcontext():
                 _go(ui, st)
                 end = time.monotonic() + (SHOW_WAIT if show else 0)
                 while True:
@@ -1628,7 +1664,7 @@ def _failed(ui):
 MENU, ITEMS = "(menu)", "(items)"
 
 
-def _choose(ui, model, effort, old, given=("model", "effort"), spent=None):
+def _choose(ui, model, effort, old, given=("model", "effort"), spent=None, chat=True, auto=None):
     if model or effort:
         had = _had_choice()
         try:
@@ -1646,11 +1682,11 @@ def _choose(ui, model, effort, old, given=("model", "effort"), spent=None):
             continue
         try:
             try:
-                was = select(ui, want, spent) if name == "model" else select(ui, want)
+                was = select(ui, want, spent, chat=chat, auto=auto) if name == "model" else select(ui, want)
             except UsageLimit:
                 if name == "model" or model not in TIERS:
                     raise
-                select_model(ui, model, spent, look=True)
+                select_model(ui, model, spent, look=True, chat=chat, auto=auto)
                 was = select(ui, want)
         except NoChoice:
             if name in given:
@@ -1809,17 +1845,20 @@ def _send(ui, old, st, prompt, folder, attachments, model, effort, exclude, incl
     stage = None
 
     def choose(model, effort):
-        spent = {}
-        left = _choose(ui, model, effort, old, (track or {}).get("given", ("model", "effort")), spent) or []
+        spent, auto = {}, []
+        left = _choose(ui, model, effort, old, (track or {}).get("given", ("model", "effort")), spent, chat=not st.get("stage"), auto=auto) or []
         for name, why in spent.items():
             if name not in res.setdefault("model_unavailable", {}):
                 res["model_unavailable"][name] = why
                 log(T(f"「{name}」現在不能用（Gemini 寫著：{why}），這一件改用「{_key(_current(ui) or '')}」", f"\"{name}\" is not available right now (Gemini says: {why}); this job uses \"{_key(_current(ui) or '')}\" instead",
                       f"「{name}」は現在利用できません（Gemini の表示：{why}）。このジョブは「{_key(_current(ui) or '')}」を使います"))
-        for name in left:
+        for name in (*left, *auto):
             if name not in res.setdefault("gemini_decided", []):
                 res["gemini_decided"].append(name)
-                log(T(f"這個帳號不能選{'模型' if name == 'model' else '思考程度'}，這一件由 Gemini 自動決定", f"This account cannot choose a {'model' if name == 'model' else 'thinking level'}; Gemini decides for this job",
+                log(T("Gemini 的對話模式目前是「自動」，這一件由 Gemini 決定模型。若是付費帳號，想改用其他模型，請使用者在 Gemini 的對話模式選一次",
+                      "Gemini's Chat mode is set to Auto, so Gemini decides the model for this job. On a paid account, to use a model other than Auto, ask the user to pick one once in Gemini's Chat mode",
+                      "Gemini のチャットモードが「自動」のため、このジョブのモデルは Gemini が決めます。有料アカウントで「自動」以外のモデルを使うには、ユーザーに Gemini のチャットモードで一度選んでもらってください") if name in auto else
+                    T(f"這個帳號不能選{'模型' if name == 'model' else '思考程度'}，這一件由 Gemini 自動決定", f"This account cannot choose a {'model' if name == 'model' else 'thinking level'}; Gemini decides for this job",
                       f"このアカウントでは{'モデル' if name == 'model' else '思考レベル'}を選べないため、このジョブは Gemini が自動で決めます"))
     if resume:
         if st.get("stage"):
@@ -1920,6 +1959,7 @@ def _record(st, now, track, stage, replies, unsure=False):
     st.update(now)
     st["media_before"] = track.get("media_before")
     st.pop("attachments", None)
+    st.pop("recounted", None)
     st.pop("revived", None)
     st.pop("reply", None)
     st.pop("orphaned", None)

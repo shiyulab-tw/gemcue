@@ -52,7 +52,7 @@ macOS 15 以降の Apple シリコン搭載 Mac と、ログイン済みの Gemi
 uv を使う場合は git が必要です。新しい Mac では先に `xcode-select --install` で Command Line Tools を入れてから、次を実行します。
 
 ```bash
-uv tool install git+https://github.com/shiyulab-tw/gemcue@v0.1.9
+uv tool install git+https://github.com/shiyulab-tw/gemcue@v0.1.10
 ```
 
 インストール後に次を実行します。

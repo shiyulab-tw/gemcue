@@ -1,5 +1,6 @@
 import os
 import plistlib
+import re
 import subprocess
 import time
 from contextlib import contextmanager, nullcontext
@@ -46,6 +47,20 @@ def _tables():
 
 def names(*keys):
     return {t[k] for t in _tables() for k in keys if isinstance(t.get(k), str)}
+
+
+def plain(text):
+    return " ".join(re.sub("[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]", "", text).split())
+
+
+def second(text, first, *keys):
+    text = plain(text)
+    for f in names(*keys):
+        head, found, tail = plain(f).partition("%2$@")
+        head, tail = (x.replace("%1$@", plain(first)) for x in (head, tail))
+        if found and head + tail and len(text) > len(head + tail) and text.startswith(head) and text.endswith(tail):
+            return text[len(head):len(text) - len(tail)]
+    return None
 
 
 def _responsible_path():
@@ -104,8 +119,13 @@ def app_name(app_path):
     import plistlib
     from pathlib import Path
     if app_path.startswith("/System/"):
-        from Foundation import NSFileManager
-        return str(NSFileManager.defaultManager().displayNameAtPath_(app_path)).removesuffix(".app")
+        from Foundation import NSBundle, NSLocale
+        try:
+            t = plistlib.loads((Path(app_path) / "Contents/Resources/InfoPlist.loctable").read_bytes())
+            t = {k: v for k, v in t.items() if isinstance(v, dict) and v.get("CFBundleDisplayName")}
+            return t[NSBundle.preferredLocalizationsFromArray_forPreferences_(list(t), NSLocale.preferredLanguages())[0]]["CFBundleDisplayName"]
+        except (OSError, ValueError, LookupError):
+            return Path(app_path).stem
     try:
         info = plistlib.loads((Path(app_path) / "Contents/Info.plist").read_bytes())
         return info.get("CFBundleDisplayName") or info.get("CFBundleName") or Path(app_path).stem
@@ -326,7 +346,7 @@ class UI:
         silent = 0
         for _ in range(20):
             for w in self.windows():
-                if self.attr(w, "AXRole") == "AXWindow" and (self.attr(w, "AXTitle") or "").startswith("Gemini"):
+                if self.attr(w, "AXRole") == "AXWindow" and re.match(r"\W*Gemini", self.attr(w, "AXTitle") or ""):
                     return w
             silent = silent + 1 if self._silent() else 0
             if silent >= 4:
@@ -355,7 +375,7 @@ class UI:
 
     def title(self):
         t = self.attr(self.main(), "AXTitle") or ""
-        return t.removeprefix("Gemini - ")
+        return second(t, "Gemini", "OMNICHAT_WINDOW_TITLE_WITH_SUBTITLE_FORMAT") or re.sub(r"^\W*Gemini\s*[^\w\s]\s*", "", plain(t))
 
     def _skip(self, root):
         return None if root is not None else (lambda e: self.role(e) == "AXOutline")
@@ -471,8 +491,18 @@ def unminimized(ui, log=lambda m: None, idle=None):
         yield
     finally:
         try:
-            if mini:
-                ui.set(w, "AXMinimized", True)
+            for _ in range(8 if mini else 0):
+                try:
+                    ui.set(w, "AXMinimized", True)
+                    time.sleep(0.4)
+                    ui.fresh()
+                    if ui.attr(w, "AXMinimized") is True:
+                        break
+                except Exception:
+                    time.sleep(0.4)
+            else:
+                if mini:
+                    log(T("Gemini 視窗沒能恢復成最小化，請使用者自行最小化", "Could not minimize the Gemini window again; ask the user to minimize it", "Gemini のウインドウを再び最小化できませんでした。ユーザーに最小化してもらってください"))
             if hid and front_bundle() != BUNDLE:
                 for app in running():
                     app.hide()
