@@ -7,16 +7,21 @@ permissions:
   contents: read
 jobs:
   offline:
+    if: github.repository == 'shiyulab-tw/gemcue'
     runs-on: macos-15
-    strategy:
-      matrix:
-        python: ["3.11", "3.13"]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: ${{ matrix.python }}
+          python-version: "3.11"
       - run: pip install .
-      - run: python -m unittest tests.test_offline
+      - name: Tests on Python 3.11
+        run: python -m unittest tests.test_offline
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install .
+      - name: Tests on Python 3.13
+        run: python -m unittest tests.test_offline
       - name: The landing page matches its source
         run: python site/build.py --check

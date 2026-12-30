@@ -14,6 +14,7 @@ import shutil
 import fcntl
 import json
 import sys
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -689,7 +690,7 @@ class Jobs(unittest.TestCase):
             return check
         with mock.patch.object(core, "UI", return_value=ui), mock.patch.object(core, "_row", lambda *_: True), \
                 mock.patch.object(core, "_draft", return_value=None), mock.patch.object(core, "open_composer"), \
-                mock.patch.object(core, "_rows", return_value=[]), \
+                mock.patch.object(core, "_rows", return_value=[]), mock.patch.object(core, "_to_top"), \
                 mock.patch.object(core, "attach"), mock.patch.object(core, "submit", lambda _ui, p, at_desk=False, track=None: built.append(p)), \
                 mock.patch.object(core, "_chat_id", side_effect=DeskError("抓不到") if chat_fails else lambda _ui, _seen: f"new-{len(built)}"), \
                 mock.patch.object(core.files, "ROOT", Path(self.t.name) / "stage"), mock.patch.object(core, "_guard", guard), \
@@ -735,7 +736,7 @@ class Jobs(unittest.TestCase):
     def test_renew_interrupted_keeps_old_slots(self):
         self.slots(**{"slot-1": None, "slot-2": None, "slot-3": None})
         with self.assertRaises(core.Timeout):
-            self.idle_init(renew=True, back_at=4, timeout=0, not_ready=[None, None, "使用者在用電腦"])
+            self.idle_init(renew=True, back_at=4, timeout=0, not_ready=[None, None, None, "使用者在用電腦"])
         have = core.slots()
         self.assertEqual(len(have), 3)
         self.assertEqual((have["slot-1"]["chat"], have["slot-2"]["chat"]), ("new-1", "c-slot-2"))
@@ -886,6 +887,53 @@ class Jobs(unittest.TestCase):
             st = {"id": "y", "chat": None}
             core._go(mock.Mock(), st)
             self.assertEqual(st["chat"], "c9")
+
+    def test_unknown_chat_never_says_wait_again(self):
+        from gemcue import mcp
+        self.job("u1", chat=None, pending=True, sent=5.0, first="開頭", head="開頭")
+        seen = [False]
+        def wait(st, *a, **kw):
+            core._go(mock.Mock(), st)
+            self.assertTrue(core.load_job("u1")["pending"])
+            return True, "晚到的回覆"
+        with mock.patch.object(core, "_wait_chat", wait), mock.patch.object(core, "_here", side_effect=lambda *a: seen[0]), \
+                mock.patch.object(core, "_chat_id", return_value="c1"), mock.patch.object(core, "_media_after", return_value={}):
+            for go in (lambda: core.run(resume=True, job="u1"), lambda: core.run(resume=True, job="u1"), lambda: core.read("u1")):
+                with self.assertRaises(core.ChatUnknown) as c:
+                    go()
+                e = c.exception
+                self.assertEqual((e.code, e.job, e.sent, core.load_job("u1")["pending"]), (1, "u1", True, False))
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
+                    cli.main_error(e, True)
+                res = json.loads(out.getvalue())
+                self.assertEqual((res["reason"], res["sent"], res["job"]), ("chat_unknown", True, "u1"))
+                self.assertNotIn("gemcue wait", res["error"] + err.getvalue())
+                self.assertIn("開頭", res["error"])
+                self.assertNotIn("gemcue_wait", mcp._next("gemcue_wait", 1, res))
+            with self.assertRaises(core.ChatUnknown) as c:
+                with mock.patch.object(core, "_when_free", side_effect=lambda go, *a: core._go(mock.Mock(), core.load_job("u1"))):
+                    core.run(prompt="再問", resume=True, job="u1")
+            self.assertFalse(c.exception.sent)
+            with mock.patch.object(core, "_wait_chat", side_effect=core.NotRunning("沒開")), self.assertRaises(NotRunning):
+                core.run(resume=True, job="u1")
+            self.assertFalse(core.load_job("u1")["pending"])
+            with self.assertRaises(core.NothingPending):
+                core.find_job(pending=True)
+            seen[0] = True
+            res, rc = core.run(resume=True, job="u1")
+        self.assertEqual((rc, res["reply"], core.load_job("u1").get("lost"), core.load_job("u1")["chat"]), (0, "晚到的回覆", None, "c1"))
+        self.assertEqual(core.read("u1")["reply"], "晚到的回覆")
+        for f in ("AGENTS", "SKILL", "guide"):
+            for l in ("", ".en", ".ja"):
+                self.assertIn("chat_unknown", (Path(core.__file__).parent / f"{f}{l}.md").read_text(encoding="utf-8"), f + l)
+        err = DeskError("別的錯")
+        err.job, err.sent = "u2", True
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            cli.main_error(err, True)
+        self.assertIn("gemcue wait --job u2", json.loads(out.getvalue())["error"])
+        self.assertIn("gemcue_wait", mcp._next("gemcue_send", 1, {"job": "u2", "sent": True}))
 
     def test_resume_for_edit_applies(self):
         self.job("e1", folder=tempfile.mkdtemp(), apply=False)
@@ -1544,7 +1592,8 @@ class SameTitle(unittest.TestCase):
         ui.wait.side_effect = wait
         self.now = 0.0
         for p in (mock.patch.object(core, "_rows", side_effect=lambda _ui: iter(self.rows)), mock.patch.object(core.time, "monotonic", side_effect=lambda: self.now),
-                  mock.patch.object(core.time, "sleep"), mock.patch.object(core, "_hands_off"), mock.patch.object(core, "_here", return_value=True)):
+                  mock.patch.object(core.time, "sleep"), mock.patch.object(core, "_hands_off"), mock.patch.object(core, "_here", return_value=True),
+                  mock.patch.object(core, "_side", return_value=(None, None))):
             p.start()
             self.addCleanup(p.stop)
         self.rows = list(rows)
@@ -1616,7 +1665,330 @@ class SameTitle(unittest.TestCase):
     def test_go_without_selected_state(self):
         ui = self.ui(("new", "gemcue slot-1", False))
         core._go(ui, {"id": "a", "chat": "new", "stage": "/x/slot-1"})
-        ui.press.assert_not_called()
+        ui.press.assert_called_once()
+
+
+class LongSidebar(unittest.TestCase):
+    class Side:
+        def __init__(self, total, more=0, at=0.4, view=21, load_at=1):
+            self.total, self.more, self.value, self.view, self.sets, self.load_at = total, more, at, view, [], load_at
+        def first(self):
+            return round(self.value * (self.total - self.view))
+        def main(self): return "main"
+        def active(self): return False
+        def fresh(self): pass
+        def role(self, e): return {"box": "AXOutline"}.get(e, "AXButton")
+        def ident(self, b): return f"sidebar.conversation.{b}"
+        def label(self, b): return f"對話 {b}"
+        def title(self): return "對話 0"
+        def find(self, e, fn, limit=None): return ["box"] if e == "main" else [e[1]] if self.first() <= e[1] < self.first() + self.view else []
+        def attr(self, e, name):
+            if name == "AXRows": return [("row", i) for i in range(self.total)]
+            if name == "AXVisibleRows": return [("row", i) for i in range(self.first(), min(self.total, self.first() + self.view))]
+            if name == "AXValue": return self.value
+            if name == "AXChildren": return ["btn"]
+            return {"AXParent": "area", "AXVerticalScrollBar": "bar"}.get(name)
+        def set(self, e, name, v):
+            self.value = v
+            self.sets.append(v)
+            if v >= self.load_at and self.more:
+                self.total, self.value, self.more = self.total + self.more, (self.total - self.view) / (self.total + self.more - self.view), 0
+        def wait(self, fn, *a, **k):
+            for _ in range(40):
+                if got := fn(): return got
+            raise DeskError("等不到")
+
+    def setUp(self):
+        core._left.clear()
+        for p in (mock.patch.object(core.time, "sleep"), mock.patch.object(core.time, "monotonic", side_effect=itertools.count(0, 0.02).__next__)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_every_chat_is_found_by_scrolling(self):
+        for n in (1, 25, 300, 611, 764):
+            ui = self.Side(765)
+            self.assertEqual(core._find_row(ui, f"sidebar.conversation.{n}"), n)
+            self.assertIn(n, [int(i) for i in core._rows(ui)])
+
+    def test_older_chats_load_at_the_bottom(self):
+        self.assertEqual(core._find_row(self.Side(80, more=60), "sidebar.conversation.130"), 130)
+
+    def test_rows_loaded_on_the_way_are_not_skipped(self):
+        for n in (60, 75, 90, 110, 139, 300):
+            self.assertEqual(core._find_row(self.Side(80, more=300, load_at=0.7), f"sidebar.conversation.{n}"), n)
+
+    def test_rows_that_fill_in_late_are_not_skipped(self):
+        class Late(self.Side):
+            shown = set()
+            def set(self, *a):
+                self.shown = set(range(self.first(), self.first() + self.view))
+                super().set(*a)
+            def find(self, e, fn, limit=None):
+                if e != "main" and e[1] not in self.shown:
+                    self.shown.add(e[1])
+                    return []
+                return super().find(e, fn, limit)
+        for n in (30, 200, 611, 764):
+            ui = Late(765)
+            self.assertEqual(core._seek(ui, f"sidebar.conversation.{n}"), n)
+
+    def test_lock_while_scrolling_is_not_a_missing_chat(self):
+        for total, at in ((765, 5), (765, 30), (60, 4), (15, 1)):
+            ui = self.Side(total)
+            with mock.patch.object(ax, "screen_locked", lambda: len(ui.sets) >= at), self.assertRaises(errors.Locked):
+                core._find_row(ui, "sidebar.conversation.9999")
+
+    def test_switching_waits_for_the_right_row(self):
+        ui, on, clock = self.Side(765, at=0), [3], itertools.count(0, 0.001)
+        ui.active, ui.press, ui.waits = (lambda: False), (lambda *a: None), 0
+        plain = ui.attr
+        ui.attr = lambda e, name: (e == on[0]) if name == "AXSelected" else plain(e, name)
+        def wait(fn, *a, **k):
+            for i in range(20):
+                if fn(): return True
+                ui.waits, on[0] = i + 1, 700 if i == 4 else on[0]
+        ui.wait = wait
+        with mock.patch.object(core, "_here", return_value=True), mock.patch.object(core, "_hands_off"), mock.patch.object(core.time, "monotonic", side_effect=clock.__next__):
+            core._go(ui, {"id": "a", "chat": "sidebar.conversation.700"})
+        self.assertEqual(ui.waits, 5)
+
+    def test_scrolling_stops_when_the_user_comes_to_gemini(self):
+        ui = self.Side(765)
+        ui.active = lambda: len(ui.sets) >= 5
+        with self.assertRaises(errors.Busy):
+            core._find_row(ui, "sidebar.conversation.700")
+        self.assertEqual((len(ui.sets), ui.value), (6, 0.4))
+        self.assertEqual(core._find_row(ui, "sidebar.conversation.700", at_desk=True), 700)
+
+    def test_next_try_continues_where_it_stopped(self):
+        ui, starts = self.Side(765), []
+        with mock.patch.object(core.time, "monotonic", side_effect=itertools.count(0, 0.1).__next__):
+            for _ in range(20):
+                n = len(ui.sets)
+                try:
+                    self.assertEqual(core._find_row(ui, "sidebar.conversation.700"), 700)
+                    break
+                except errors.Busy:
+                    starts.append(ui.sets[n])
+            else:
+                self.fail("一直從頭找")
+        self.assertGreaterEqual(len(starts), 2)
+        self.assertEqual(starts, sorted(set(starts)))
+        self.assertEqual(core._left, {})
+
+    def test_missing_chat_is_read_once_and_the_top_again(self):
+        ui = self.Side(765)
+        self.assertIsNone(core._find_row(ui, "sidebar.conversation.9999"))
+        self.assertLess(len(ui.sets), 50)
+        self.assertEqual(ui.value, 0.4)
+
+    def test_chat_that_moves_to_the_top_while_scrolling(self):
+        ui = self.Side(765)
+        ident = ui.ident
+        ui.ident = lambda b: "sidebar.conversation.moved" if b == 4 and len(ui.sets) > 10 else ident(b)
+        self.assertEqual(core._find_row(ui, "sidebar.conversation.moved"), 4)
+
+    def test_running_out_of_time_is_not_a_missing_chat(self):
+        ui = self.Side(765)
+        with mock.patch.object(core.time, "monotonic", side_effect=itertools.count(0, 3).__next__), self.assertRaises(errors.Busy) as e:
+            core._find_row(ui, "sidebar.conversation.700")
+        self.assertNotIsInstance(e.exception, errors.Locked)
+        self.assertEqual(ui.value, 0.4)
+
+    def test_short_window_does_not_skip_rows(self):
+        for view in (4, 6, 7, 9):
+            for n in range(0, 100, 3):
+                self.assertEqual(core._seek(self.Side(100, view=view), f"sidebar.conversation.{n}"), n, view)
+
+    def test_sidebar_is_not_scrolled_while_the_user_is_in_gemini(self):
+        ui = self.Side(765)
+        ui.active = lambda: True
+        with self.assertRaises(errors.Busy):
+            core._go(ui, {"id": "a", "chat": "sidebar.conversation.700"})
+        self.assertEqual(ui.sets, [])
+
+    def test_same_title_further_up_is_not_taken_for_the_new_chat(self):
+        ui = self.Side(765, at=0.5)
+        ui.label = lambda b: "同名"
+        ui.title = lambda: "同名"
+        self.assertTrue(core._to_top(ui))
+        seen = {ui.ident(b) for b in core._rows(ui)}
+        self.assertIn("sidebar.conversation.0", seen)
+        self.assertFalse(core._to_top(ui))
+        with self.assertRaises(DeskError):
+            core._chat_id(ui, seen)
+
+    def test_missing_chat_puts_the_sidebar_back(self):
+        ui = self.Side(120)
+        self.assertIsNone(core._find_row(ui, "sidebar.conversation.999", tries=1))
+        self.assertAlmostEqual(ui.value, 0.4)
+
+    def test_new_chat_is_read_from_the_top(self):
+        ui = self.Side(765)
+        with mock.patch.object(core.time, "monotonic", side_effect=itertools.count(0, 0.5).__next__):
+            self.assertEqual(core._chat_id(ui), "sidebar.conversation.0")
+
+
+class SlowInput(unittest.TestCase):
+    def run_submit(self, show, locked=lambda n: False, stop=lambda n: True, err=0, notice=lambda n: False, box=lambda n: True, broken=False):
+        writes, reads, pressed = [], [0], []
+        ui = mock.MagicMock()
+        ui.active.return_value = False
+        ui.set.side_effect = lambda e, k, v: writes.append(v) or err
+        ui.wait.side_effect = lambda fn, *a, **k: fn()
+        after = lambda: reads[0] - pressed[0] if pressed else 0
+        def attr(e, k):
+            if k != "AXValue": return True
+            reads[0] += 1
+            return show(reads[0], writes)
+        ui.attr.side_effect = attr
+        def by_id(i):
+            if i == "send_button": return mock.sentinel.send
+            reads[0] += bool(pressed)
+            return mock.sentinel.stop if pressed and stop(after()) else None
+        ui.by_id.side_effect = by_id
+        def press(*a, **k):
+            pressed.append(reads[0])
+            if broken: raise DeskError("按不下去")
+        ui.press.side_effect = press
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(core, "STATE", Path(d)), mock.patch.object(core, "_textarea", lambda _: mock.sentinel.ta if not pressed or box(after()) else None), \
+                mock.patch.object(core, "media", return_value={}), mock.patch.object(core.time, "sleep"), mock.patch.object(ax, "screen_locked", lambda: locked(reads[0])), \
+                mock.patch.object(core, "_task_notice", lambda _: notice(after())), mock.patch.object(core, "_wait_notice", side_effect=errors.NoticeOpen("說明頁")), mock.patch.object(core.time, "monotonic", side_effect=itertools.count(0, 0.3).__next__):
+            try:
+                core.submit(ui, "請審這張圖")
+                err = None
+            except DeskError as e:
+                err = e
+            return err, writes, len(pressed), (Path(d) / "draft.json").exists()
+
+    def test_text_that_shows_late_is_still_sent(self):
+        err, writes, pressed, mark = self.run_submit(lambda n, w: "" if n < 6 or not w else w[-1])
+        self.assertEqual((err, writes, pressed, mark), (None, ["請審這張圖"], 1, False))
+
+    def test_text_that_comes_back_is_cleared_again(self):
+        err, writes, pressed, mark = self.run_submit(lambda n, w: "請審這張圖" if w[-2:] == ["請審這張圖", ""] else "")
+        self.assertIsInstance(err, DeskError)
+        self.assertEqual((writes, pressed, mark), (["請審這張圖", "", ""], 0, False))
+
+    def test_mark_stays_when_it_cannot_be_cleared(self):
+        err, _, pressed, mark = self.run_submit(lambda n, w: "" if "" not in w else "請審這張圖")
+        self.assertEqual((type(err), pressed, mark), (DeskError, 0, True))
+
+    def test_text_the_user_typed_is_left_alone(self):
+        err, writes, pressed, _ = self.run_submit(lambda n, w: "" if "" not in w else "使用者打的")
+        self.assertEqual((type(err), writes, pressed), (DeskError, ["請審這張圖", ""], 0))
+
+    TEXT = "請審這張圖"
+
+    def test_text_that_never_shows_keeps_the_mark(self):
+        err, _, pressed, mark = self.run_submit(lambda n, w: "")
+        self.assertEqual((type(err), pressed, mark), (DeskError, 0, True))
+
+    def test_error_code_does_not_mean_the_text_is_missing(self):
+        err, writes, pressed, mark = self.run_submit(lambda n, w: "" if n < 6 or not w else w[-1], err=-25204)
+        self.assertEqual((err, writes, pressed, mark), (None, [self.TEXT], 1, False))
+
+    def test_slow_start_after_send_is_sent(self):
+        left = [3]
+        for locked in (lambda n: False, lambda n: n > 14 and left[0] > 0 and not left.insert(0, left.pop(0) - 1)):
+            err, writes, pressed, mark = self.run_submit(lambda n, w: w[-1] if w else "", stop=lambda n: n > 60, locked=locked)
+            self.assertEqual((err, writes, pressed, mark), (None, [self.TEXT], 1, False))
+
+    def test_no_response_clears_the_text(self):
+        err, writes, pressed, mark = self.run_submit(lambda n, w: w[-1] if w else "", stop=lambda n: False)
+        self.assertEqual((type(err), writes, pressed, mark), (DeskError, [self.TEXT, "", ""][:len(writes)], 1, False))
+
+    def test_unreadable_box_is_not_an_empty_box(self):
+        show = lambda n, w: w[-1] if w else ""
+        err, _, pressed, mark = self.run_submit(show, stop=lambda n: False, box=lambda n: n < 30, notice=lambda n: n >= 30)
+        self.assertEqual((type(err), pressed, mark), (errors.NoticeOpen, 1, True))
+        err, _, pressed, mark = self.run_submit(show, stop=lambda n: False, box=lambda n: False)
+        self.assertEqual((err, pressed, mark), (None, 1, True))
+        for gone in (lambda n: n > 4, lambda n: n > 40):
+            err, _, pressed, _ = self.run_submit(show, stop=lambda n: False, box=gone)
+            self.assertEqual((type(err), pressed), (DeskError, 1))
+        err, _, pressed, _ = self.run_submit(lambda n, w: None if 5 < n < 9 else show(n, w), stop=lambda n: False)
+        self.assertEqual((type(err), pressed), (DeskError, 1))
+
+    def test_gemini_hanging_after_send_is_not_reported_as_unsent(self):
+        def dead(n):
+            raise errors.NotResponding("Gemini 沒有回應")
+        err, _, pressed, mark = self.run_submit(lambda n, w: w[-1] if w else "", stop=dead)
+        self.assertEqual((err, pressed, mark), (None, 1, True))
+        back = lambda n: dead(n) if n < 20 else n > 25
+        err, _, pressed, mark = self.run_submit(lambda n, w: w[-1] if w else "", stop=back)
+        self.assertEqual((err, pressed, mark), (None, 1, False))
+
+    def test_gemini_hanging_behind_the_notice_is_not_unsent(self):
+        clk, seen = itertools.count(0, 5), []
+        def notice(_):
+            seen.append(1)
+            if len(seen) < 4: raise errors.NotResponding("Gemini 沒有回應")
+            return len(seen) < 6
+        for limit, sent in ((600, "sent"), (10, None)):
+            seen.clear()
+            with tempfile.TemporaryDirectory() as d, mock.patch.object(core, "STATE", Path(d)), mock.patch.object(core, "_task_notice", notice), mock.patch.object(core, "_sent", return_value="sent"), \
+                    mock.patch.object(core.time, "sleep"), mock.patch.object(core.time, "monotonic", side_effect=clk.__next__):
+                core._mark_draft(self.TEXT)
+                if sent:
+                    self.assertIsNone(core._wait_notice(mock.MagicMock(), "ta", self.TEXT, None, limit))
+                else:
+                    self.assertRaises(errors.NoticeOpen, core._wait_notice, mock.MagicMock(), "ta", self.TEXT, None, limit)
+                self.assertEqual((Path(d) / "draft.json").exists(), not sent)
+
+    def test_late_notice_is_waited_for(self):
+        show = lambda n, w: w[-1] if w else ""
+        for broken in (False, True):
+            err, writes, pressed, mark = self.run_submit(show, stop=lambda n: False, notice=lambda n: n > 50, broken=broken)
+            self.assertEqual((type(err), writes, pressed, mark), (errors.NoticeOpen, [self.TEXT], 1, True))
+
+    def test_failed_press_that_went_through_is_sent(self):
+        err, writes, pressed, mark = self.run_submit(lambda n, w: w[-1] if w else "", stop=lambda n: n > 40, broken=True)
+        self.assertEqual((err, writes, pressed, mark), (None, [self.TEXT], 1, False))
+
+    def hands_off(self, mark, reads):
+        ui, writes = mock.MagicMock(), []
+        ui.active.return_value = False
+        ui.set.side_effect = lambda e, k, v: writes.append(v) or 0
+        ui.attr.side_effect = lambda e, k: reads.pop(0) if len(reads) > 1 else reads[0]
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(core, "STATE", Path(d)), mock.patch.object(core, "_textarea", lambda _: mock.sentinel.ta), \
+                mock.patch.object(core.time, "sleep"), mock.patch.object(ax, "screen_locked", return_value=False):
+            core._save("draft.json", mark)
+            try:
+                core._hands_off(ui)
+                err = None
+            except errors.Busy as e:
+                err = e
+            return err, writes, (Path(d) / "draft.json").exists()
+
+    def test_leftover_is_cleared_by_the_next_job(self):
+        long = "請審這份文件的每一段。" * 10
+        for mark in ({"text": long}, {"sha": core._digest(long)}):
+            err, writes, left = self.hands_off(mark, [long, long, long, long, ""])
+            self.assertEqual((err, set(writes), left), (None, {""}, False))
+        self.assertEqual(self.hands_off({"text": long}, [long[:50], long[:50], ""])[::2], (None, False))
+
+    def test_leftover_that_stays_keeps_the_mark(self):
+        err, _, left = self.hands_off({"text": self.TEXT}, [self.TEXT])
+        self.assertEqual((type(err), left), (errors.Busy, True))
+        self.assertNotIn("使用者還沒送出", str(err))
+
+    def test_user_text_is_never_cleared_by_the_next_job(self):
+        err, writes, _ = self.hands_off({"text": self.TEXT}, ["使用者打的"])
+        self.assertEqual((type(err), writes), (errors.Busy, []))
+
+    def test_text_typed_while_waiting_is_never_cleared(self):
+        err, writes, pressed, _ = self.run_submit(lambda n, w: "" if n < 4 else "使用者打的")
+        self.assertEqual((type(err), writes, pressed), (DeskError, ["請審這張圖"], 0))
+
+    def test_cut_off_text_is_ours(self):
+        long = "第一行\n" + "請審這份文件" * 20
+        for now, ours in ((long.replace("\n", " "), True), (long[:60], True), ("請審", False), (long + "再加一句", False), ("使用者打的", False)):
+            self.assertEqual(core._ours(now, long), ours, now[:20])
+
+    def test_lock_while_filling_keeps_the_mark(self):
+        err, _, pressed, mark = self.run_submit(lambda n, w: "", locked=lambda n: n > 3)
+        self.assertEqual((type(err), pressed, mark), (errors.Locked, 0, True))
 
 
 class ReadmeExamples(unittest.TestCase):
@@ -1830,6 +2202,14 @@ class Mcp(unittest.TestCase):
         self.assertEqual(r[1]["method"], "roots/list")
         self.assertEqual(seen, [d])
 
+    def test_root_paths_on_windows(self):
+        import nturl2path
+        from gemcue import mcp
+        self.assertEqual(Path(mcp._path_of("file:///Users/a/My%20Lab")), Path("/Users/a/My Lab"))
+        with mock.patch.object(mcp, "url2pathname", nturl2path.url2pathname):
+            self.assertEqual(mcp._path_of("file:///C:/My%20Lab/x"), "C:\\My Lab\\x")
+        self.assertIsNone(mcp._path_of("https://example.com/x"))
+
     def test_protocol_errors(self):
         r, _ = self.serve([self.init(), "{壞掉", {"jsonrpc": "2.0", "id": 5, "method": "nope"}, self.call(6, "nope")])
         self.assertEqual(r[1]["error"]["code"], -32700)
@@ -2038,7 +2418,9 @@ class Prompt(unittest.TestCase):
                 core.submit(ui, "新的工作")
             ui.set.assert_not_called()
 
-    def test_no_resend_when_send_unconfirmed(self):
+    @mock.patch.object(core.time, "sleep", lambda s: None)
+    @mock.patch.object(core.time, "monotonic", side_effect=itertools.count(0, 0.5).__next__)
+    def test_no_resend_when_send_unconfirmed(self, _clock):
         ui = mock.Mock(**{"attr.return_value": "", "active.return_value": False, "by_id.return_value": None})
         ui.set.return_value = 0
         texts = iter(["", "新的工作"])
@@ -3387,6 +3769,144 @@ class StillPicture(unittest.TestCase):
         self.ui.A.AXUIElementCopyMultipleAttributeValues = lambda e, *a: (-25204, None) if e in fail else many(e, *a)
         with self.ui.still():
             self.assertEqual(self.ui.by_id("stop_button"), "stop")
+
+    def never(self, name, when=lambda: True):
+        one = self.ui.A.AXUIElementCopyAttributeValue
+        self.ui.A.AXUIElementCopyAttributeValue = lambda e, k, o: (-25204, None) if k == name and when() else one(e, k, o)
+
+    def test_unread_parts_are_never_a_missing_chat(self):
+        for name, when in (("AXRows", lambda: True), ("AXVisibleRows", lambda: 0.5 < self.g.at < 0.75)):
+            self.slow_gemini()
+            self.never(name, when)
+            with self.assertRaises(errors.Busy, msg=name):
+                core._find_row(self.ui, "sidebar.conversation.60")
+        self.slow_gemini()
+        self.assertIsNone(core._find_row(self.ui, "sidebar.conversation.999"))
+
+    def test_empty_answers_are_never_a_missing_chat(self):
+        def empty(e, k): return [] if k == "AXVisibleRows" else None
+        def blank(e, k): return [] if k == "AXChildren" and e[0] == "row" and e[1] > 50 else None
+        for fake in (empty, blank):
+            self.slow_gemini(fake=fake)
+            with self.assertRaises(errors.Busy, msg=fake.__name__):
+                core._find_row(self.ui, "sidebar.conversation.60")
+            self.assertLess(self.g.now, 60, fake.__name__)
+
+    def test_empty_sidebar_means_the_chat_is_gone(self):
+        self.slow_gemini(fake=lambda e, k: [] if k in ("AXRows", "AXVisibleRows") else 0 if k == "AXVerticalScrollBar" else None)
+        self.assertIsNone(core._find_row(self.ui, "sidebar.conversation.60"))
+        self.slow_gemini(fake=lambda e, k: 0 if k in ("AXRows", "AXVisibleRows", "AXVerticalScrollBar") else None)
+        self.assertRaises(errors.Busy, core._find_row, self.ui, "sidebar.conversation.60")
+
+    def test_a_row_that_fills_in_very_late_is_found(self):
+        first = []
+        def late(e, k):
+            if k == "AXChildren" and e == ("row", 60) and self.g.at > 0.4:
+                first.append(self.g.now)
+                return [] if self.g.now - first[0] < 3 else None
+        self.slow_gemini(fake=late)
+        self.assertEqual(core._find_row(self.ui, "sidebar.conversation.60"), ("btn", 60))
+        self.slow_gemini(fake=lambda e, k: [] if k == "AXChildren" and e == ("row", 60) else None)
+        self.assertIsNone(core._find_row(self.ui, "sidebar.conversation.999"))
+
+    def test_one_unreadable_page_does_not_hide_the_rest(self):
+        page = lambda e, k: 0 if k == "AXVisibleRows" and 0.2 < self.g.at < 0.4 else None
+        for n in (90, 999):
+            self.slow_gemini(fake=page)
+            if n == 90:
+                self.assertEqual(core._find_row(self.ui, "sidebar.conversation.90"), ("btn", 90))
+            else:
+                self.assertRaises(errors.Busy, core._find_row, self.ui, "sidebar.conversation.999")
+        self.slow_gemini(fake=page)
+        for limit in (6, 40):
+            self.assertRaises(errors.Busy, core._seek, self.ui, "sidebar.conversation.999", limit=limit)
+
+    def test_a_page_that_hangs_does_not_hold_the_lock(self):
+        def hang(e, k):
+            self.g.now += 3 if e[0] == "row" and e[1] > 30 else 0
+        self.slow_gemini(fake=hang)
+        with self.assertRaises(errors.Busy):
+            core._seek(self.ui, "sidebar.conversation.60")
+        self.assertLess(self.g.now, 75)
+
+    def test_short_sidebar_without_visible_rows(self):
+        for value in ([], None):
+            self.slow_gemini(rows=10, view=10, fill=0)
+            one = self.ui.A.AXUIElementCopyAttributeValue
+            self.ui.A.AXUIElementCopyAttributeValue = lambda e, k, o: (0, value) if k == "AXVisibleRows" else one(e, k, o)
+            self.assertEqual(core._row(self.ui, "sidebar.conversation.7"), ("btn", 7))
+
+    def test_timeouts_do_not_read_the_whole_sidebar(self):
+        for bad in ("AXVisibleRows", "AXRows"):
+            self.slow_gemini(rows=800)
+            one, calls, asked = self.ui.A.AXUIElementCopyAttributeValue, [0], self.ui.A.AXUIElementCopyMultipleAttributeValues
+            rows = set()
+            def flaky(e, k, o):
+                calls[0] += k == bad
+                return (-25204, None) if k == bad and calls[0] % 5 == 1 else one(e, k, o)
+            def many(e, *a):
+                rows.add(e) if e[0] == "row" else None
+                return asked(e, *a)
+            self.ui.A.AXUIElementCopyAttributeValue, self.ui.A.AXUIElementCopyMultipleAttributeValues = flaky, many
+            with self.ui.still():
+                self.assertEqual(core._seek(self.ui, "sidebar.conversation.300"), ("btn", 300), bad)
+            self.assertLess(len(rows), 420, bad)
+
+    def slow_gemini(self, rows=100, view=21, fill=0.3, fake=lambda e, k: None):
+        import ApplicationServices as A
+        g = self.g = types.SimpleNamespace(now=0.0, at=0.0, moved=-9.0, text="", back=None)
+        first = lambda: round(g.at * (rows - view))
+        core._left.clear()
+
+        def get(e, k):
+            if (v := fake(e, k)) is not None:
+                return v or ([] if v == [] else None)
+            if g.back is not None and g.now >= g.back:
+                g.text, g.back = self.LEFT, -1 if g.back == -1 else None
+            if e[0] == "row":
+                ready = g.now - g.moved >= fill and first() <= e[1] < first() + view
+                return {"AXRole": "AXRow", "AXChildren": [("btn", e[1])] if ready else []}.get(k)
+            if e[0] == "btn":
+                return {"AXRole": "AXButton", "AXIdentifier": f"sidebar.conversation.{e[1]}"}.get(k)
+            return {"win": {"AXRole": "AXWindow", "AXTitle": "Gemini", "AXChildren": ["side", "ta"]}, "ta": {"AXRole": "AXTextArea", "AXValue": g.text},
+                    "side": {"AXRole": "AXOutline", "AXParent": "area", "AXRows": [("row", i) for i in range(rows)], "AXVisibleRows": [("row", i) for i in range(first(), first() + view)]},
+                    "area": {"AXVerticalScrollBar": "bar"}, "bar": {"AXRole": "AXScrollBar", "AXValue": g.at}}.get(e, {}).get(k)
+
+        def put(e, k, v):
+            if e == "bar":
+                g.at, g.moved = v, g.now
+            else:
+                g.text, g.back, self.cleared = v, g.now + 0.6 if not self.cleared else None, True
+            return 0
+        self.cleared = False
+        self.ui.A = mock.Mock(AXUIElementCopyMultipleAttributeValues=lambda e, names, *a: (0, [v if (v := get(e, k)) is not None else A.AXValueCreate(A.kAXValueTypeCGPoint, (0, 0)) for k in names]),
+                              AXValueGetTypeID=A.AXValueGetTypeID, AXUIElementCopyAttributeValue=lambda e, k, o: (0, ["win"]) if k == "AXWindows" else (0, get(e, k)), AXUIElementSetAttributeValue=put)
+        for p in (mock.patch.object(core.time, "sleep", lambda x: setattr(g, "now", g.now + x)), mock.patch.object(core.time, "monotonic", lambda: g.now), mock.patch.object(UI, "active", return_value=False)):
+            p.start(), self.addCleanup(p.stop)
+
+    LEFT = "請審這份文件的每一段。" * 5
+
+    def test_leftover_is_checked_with_new_pictures(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(core, "STATE", Path(d)):
+            self.slow_gemini()
+            core._mark_draft(self.LEFT)
+            self.g.text = self.LEFT
+            with self.ui.still():
+                self.assertTrue(core._wipe(self.ui, "ta", self.LEFT))
+            self.g.now += 5
+            self.assertEqual((core._draft(self.ui), (Path(d) / "draft.json").exists()), ("", False))
+
+    def test_rows_that_fill_in_late_are_found_while_waiting(self):
+        self.slow_gemini()
+        with self.ui.still():
+            for n in (60, 99, 5):
+                self.assertEqual(core._find_row(self.ui, f"sidebar.conversation.{n}"), ("btn", n))
+        self.assertLess(self.g.now, 15)
+
+    def test_busy_mac_does_not_hide_rows(self):
+        self.slow_gemini(fill=1.2)
+        for n in (60, 99):
+            self.assertEqual(core._seek(self.ui, f"sidebar.conversation.{n}"), ("btn", n))
 
     def test_waiting_leaves_the_lock_to_others(self):
         clk, looks = [1000.0], []

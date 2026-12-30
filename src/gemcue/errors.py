@@ -47,6 +47,10 @@ class DeskError(RuntimeError):
     sent = False
 
 
+class ChatUnknown(DeskError):
+    reason = "chat_unknown"
+
+
 class UsageError(DeskError):
     code = 2
 

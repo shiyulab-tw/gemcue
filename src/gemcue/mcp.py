@@ -9,7 +9,8 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 from . import __version__
 from .errors import T
@@ -131,6 +132,9 @@ def _next(tool, code, res):
     if res.get("reason") == "history_off":
         return T("請使用者在 Gemini 打開「Gemini 記錄」（步驟在 error），打開後再呼叫一次。不要替他打開", "Ask the user to turn on Gemini History (steps are in error), then call it again. Do not turn it on for them",
                  "ユーザーに Gemini の履歴をオンにしてもらい（手順は error）、その後もう一度呼び出してください。代わりにオンにしないでください")
+    if res.get("reason") == "chat_unknown":
+        return T("請使用者自己在 Gemini 看這一件的回覆（開頭在 error）。不要重送，也不用再等", "Ask the user to read this reply in Gemini themselves (its first words are in error). Do not send again, and there is no need to keep waiting",
+                 "この件の応答は、ユーザーに Gemini で直接確認してもらってください（冒頭は error にあります）。再送も、待ち続ける必要もありません")
     if res.get("reason") == "nothing_pending":
         return T("沒有件可收。剛才的 gemcue_send 如果被中斷，就是沒有送出，可以重新呼叫", "Nothing to collect. If gemcue_send was just interrupted, it was not sent; you can call it again",
                  "受け取るジョブはありません。直前の gemcue_send が中断された場合は送信されていないため、もう一度呼び出して構いません")
@@ -221,7 +225,7 @@ def run_gemcue(argv, cwd, limit=None):
 
 def _path_of(uri):
     u = urlparse(uri)
-    return unquote(u.path) if u.scheme == "file" else None
+    return url2pathname(u.path) if u.scheme == "file" else None
 
 
 class Server:
@@ -363,7 +367,7 @@ def config_snippets(cmd):
     return [
         ("Claude Code", f"claude mcp add gemcue -- {cmd} mcp"),
         ("Claude Desktop  ~/Library/Application Support/Claude/claude_desktop_config.json", js(std)),
-        ("Cursor  .cursor/mcp.json", js(std)),
+        ("Grok Build  .cursor/mcp.json", js(std)),
         ("Gemini CLI  ~/.gemini/settings.json", js(std)),
         ("Antigravity  ~/.gemini/config/mcp_config.json", js(std)),
         ("Codex  ~/.codex/config.toml", toml),
@@ -390,9 +394,9 @@ def main(argv):
     if a.print_config:
         cmd = shutil.which("gemcue")
         if not cmd:
-            print(T("[gemcue] PATH 裡找不到 gemcue，下面先寫 gemcue；圖形介面的用戶端（Claude Desktop、Cursor）一定要換成絕對路徑",
-                    "[gemcue] gemcue is not on PATH, so the snippets say gemcue; GUI clients (Claude Desktop, Cursor) need the absolute path",
-                    "[gemcue] gemcue が PATH にないため、設定例には gemcue と書いています。GUI クライアント（Claude Desktop、Cursor）では絶対パスが必要です"), file=sys.stderr)
+            print(T("[gemcue] PATH 裡找不到 gemcue，下面先寫 gemcue；圖形介面的用戶端（Claude Desktop、Grok Build）一定要換成絕對路徑",
+                    "[gemcue] gemcue is not on PATH, so the snippets say gemcue; GUI clients (Claude Desktop, Grok Build) need the absolute path",
+                    "[gemcue] gemcue が PATH にないため、設定例には gemcue と書いています。GUI クライアント（Claude Desktop、Grok Build）では絶対パスが必要です"), file=sys.stderr)
             cmd = "gemcue"
         snips = config_snippets(cmd)
         if a.json:

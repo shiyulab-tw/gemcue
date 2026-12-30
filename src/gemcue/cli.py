@@ -31,7 +31,7 @@ EPILOG = T("""範例：
   gemcue pause         暫停送件；gemcue resume 恢復，由使用者自己決定
   gemcue release       把這個專案專用的對話讓給別的專案；--list 看各分給誰
   gemcue doctor        檢查安裝與權限，不動畫面
-  gemcue agents-md --write    把使用說明寫進專案的 AGENTS.md，讓 Codex、Copilot、Cursor 等 agent 會用
+  gemcue agents-md --write    把使用說明寫進專案的 AGENTS.md，讓 Codex、Copilot、Grok Build 等 agent 會用
   gemcue mcp           以 MCP 伺服器執行；--print-config 印出各家的設定片段
 
 結束碼：0 完成　1 介面出錯（結果有 "sent": true 代表已送出，用 wait 接回，不要重送）　2 用法錯誤
@@ -59,7 +59,7 @@ EPILOG = T("""範例：
   gemcue pause         stop new jobs; gemcue resume allows them again (the user decides)
   gemcue release       give this project's reserved chats to other projects; --list shows who has which
   gemcue doctor        check installation and permissions without touching the screen
-  gemcue agents-md --write    add usage notes to the project's AGENTS.md for Codex, Copilot, Cursor and other agents
+  gemcue agents-md --write    add usage notes to the project's AGENTS.md for Codex, Copilot, Grok Build and other agents
   gemcue mcp           run as an MCP server; --print-config prints setup snippets for each client
 
 exit codes: 0 done   1 interface error (with "sent": true it was sent; use wait, do not send again)   2 usage error
@@ -88,7 +88,7 @@ Full rules: gemcue guide""",
   gemcue pause         送信を一時停止。gemcue resume で再開（ユーザーが判断します）
   gemcue release       このプロジェクトの専用チャットを他のプロジェクトに譲る。--list で割り当てを表示
   gemcue doctor        インストールと権限を確認（画面には触れません）
-  gemcue agents-md --write    使い方をプロジェクトの AGENTS.md に書き、Codex、Copilot、Cursor などのエージェントが使えるようにする
+  gemcue agents-md --write    使い方をプロジェクトの AGENTS.md に書き、Codex、Copilot、Grok Build などのエージェントが使えるようにする
   gemcue mcp           MCP サーバーとして実行。--print-config で各クライアントの設定例を表示
 
 終了コード：0 完了　1 画面操作のエラー（結果に "sent": true があれば送信済み。wait で受け取ってください。再送はしないでください）　2 使い方の誤り
@@ -967,11 +967,11 @@ def _strip(text, path):
 
 def cmd_agents_md(argv):
     ap = Parser(prog="gemcue agents-md", description=T(
-        "印出一段給各家 agent 讀的使用說明（Codex、Copilot、Cursor、opencode 讀 AGENTS.md）。加 --write 才寫進目前專案，用起訖標記包住，可重跑、可用 --remove 拿掉。"
+        "印出一段給各家 agent 讀的使用說明（Codex、Copilot、Grok Build、opencode 讀 AGENTS.md）。加 --write 才寫進目前專案，用起訖標記包住，可重跑、可用 --remove 拿掉。"
         "說明的語言跟著這台電腦；多人共用的專案要英文版就加 GEMCUE_LANG=en",
-        "Print a short usage note for coding agents (Codex, Copilot, Cursor and opencode read AGENTS.md). Add --write to put it in the current project, wrapped in markers; safe to rerun, and --remove takes it out. "
+        "Print a short usage note for coding agents (Codex, Copilot, Grok Build and opencode read AGENTS.md). Add --write to put it in the current project, wrapped in markers; safe to rerun, and --remove takes it out. "
         "The note follows this computer's language; set GEMCUE_LANG=en for an English note in a shared project",
-        "各エージェント向けの短い使い方を表示します（Codex、Copilot、Cursor、opencode は AGENTS.md を読みます）。--write を付けると現在のプロジェクトに書き込みます。目印で囲むので何度実行しても安全で、--remove で取り除けます。説明の言語はこのパソコンに従います。共有プロジェクトで英語版にするには GEMCUE_LANG=en を付けてください"))
+        "各エージェント向けの短い使い方を表示します（Codex、Copilot、Grok Build、opencode は AGENTS.md を読みます）。--write を付けると現在のプロジェクトに書き込みます。目印で囲むので何度実行しても安全で、--remove で取り除けます。説明の言語はこのパソコンに従います。共有プロジェクトで英語版にするには GEMCUE_LANG=en を付けてください"))
     ap.add_argument("--target", choices=tuple(TARGETS), default="agents",
                     help=T("寫到哪個檔：agents（AGENTS.md，預設）、gemini（GEMINI.md）、copilot（.github/copilot-instructions.md）、cursor（.cursor/rules/gemcue.mdc）",
                            "Which file: agents (AGENTS.md, default), gemini (GEMINI.md), copilot (.github/copilot-instructions.md), cursor (.cursor/rules/gemcue.mdc)",
@@ -1100,7 +1100,7 @@ def main(argv=None):
 
 def main_error(e, as_json):
     msg = str(e) + (T(f"。這一件已經送出（件號 {e.job}），用 gemcue wait --job {e.job} 接回，不要重送", f". This job was already sent (ID {e.job}); pick it up with gemcue wait --job {e.job} and do not send it again",
-                      f"。このジョブは送信済みです（ID {e.job}）。gemcue wait --job {e.job} で受け取ってください。再送はしないでください") if e.sent and e.job else "")
+                      f"。このジョブは送信済みです（ID {e.job}）。gemcue wait --job {e.job} で受け取ってください。再送はしないでください") if e.sent and e.job and getattr(e, "reason", None) != "chat_unknown" else "")
     if as_json:
         print(dump({"status": "error", "code": e.code, "error": msg, **({"job": e.job} if e.job else {}), **({"sent": True} if e.sent and e.job else {}), **({"reason": e.reason} if getattr(e, "reason", None) else {})}))
     print(f"[gemcue] {msg}", file=sys.stderr)

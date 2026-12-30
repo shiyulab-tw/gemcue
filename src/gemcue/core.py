@@ -11,7 +11,7 @@ from pathlib import Path
 from . import files, system
 from .ax import UI, borrowed_clipboard, names
 from .markdown import from_html
-from .errors import Busy, Declined, DeskError, HistoryOff, Incomplete, Locked, NeedsInput, NeedWindow, NoChoice, NoSpare, NoticeOpen, NothingPending, NotReady, NotRunning, Refused, Sandboxed, Stuck, Timeout, Unavailable, UsageError, UsageLimit, T, internal, sep
+from .errors import Busy, ChatUnknown, Declined, DeskError, HistoryOff, Incomplete, Locked, NeedsInput, NeedWindow, NoChoice, NoSpare, NoticeOpen, NothingPending, NotReady, NotRunning, Refused, Sandboxed, Stuck, Timeout, Unavailable, UsageError, UsageLimit, T, internal, sep
 
 STATE = system.DATA
 SLOTS = 3
@@ -174,16 +174,64 @@ def _mark_draft(text):
     if text is None:
         (STATE / "draft.json").unlink(missing_ok=True)
     else:
-        _save("draft.json", {"sha": _digest(text)})
+        _save("draft.json", {"text": text})
+
+
+def _left_behind(draft):
+    mark = _load("draft.json", {})
+    if mark.get("text") and _ours(draft, mark["text"]):
+        return mark["text"]
+    return draft if mark.get("sha") == _digest(draft) else None
+
+
+def _filled(ui: UI, ta, text, wait=6):
+    t0 = time.monotonic()
+    while True:
+        ui.fresh()
+        now = (ui.attr(_textarea(ui) or ta, "AXValue") or "").strip()
+        if _screen_locked():
+            raise Locked(T("螢幕鎖定中，還沒送出", "The screen is locked; not sent yet", "画面がロックされています（未送信）"))
+        if now == text.strip():
+            return True
+        if time.monotonic() - t0 >= wait:
+            return False
+        time.sleep(0.3)
+
+
+def _ours(now, text):
+    a, b = "".join(now.split()), "".join(text.split())
+    return a == b or (len(a) >= 20 and b.startswith(a))
+
+
+def _wipe(ui: UI, ta, text):
+    empty, seen = 0, False
+    try:
+        for n in range(14):
+            ui.fresh()
+            now = (ui.attr(_textarea(ui) or ta, "AXValue") or "").strip()
+            if _screen_locked() or (now and not _ours(now, text)):
+                return False
+            if now or not n:
+                ui.set(_textarea(ui) or ta, "AXValue", "")
+            seen = seen or bool(now)
+            empty = 0 if now or not n else empty + 1
+            if empty == 3:
+                if seen:
+                    _mark_draft(None)
+                return True
+            time.sleep(0.4)
+    except Locked:
+        pass
+    return False
 
 
 def _hands_off(ui: UI, at_desk=False):
     if not at_desk and ui.active():
         raise Busy(T("使用者正在用 Gemini，沒有動它", "The user is using Gemini; left it alone", "ユーザーが Gemini を使用中のため、操作していません"))
     draft = _draft(ui)
-    if draft and _load("draft.json", {}).get("sha") == _digest(draft):
-        ui.set(_textarea(ui), "AXValue", "")
-        _mark_draft(None)
+    if draft and (mine := _left_behind(draft)):
+        if not _wipe(ui, _textarea(ui), mine) and _left_behind(_draft(ui)):
+            raise Busy(T("上一件留在輸入框的內容還沒清掉，稍後再試。一直清不掉時，請使用者在 Gemini 清空輸入框", "Text left in the input box by an earlier job is not cleared yet; will try again. If it stays, ask the user to clear Gemini's input box", "前のジョブが入力欄に残した内容をまだ消去できていません。後でもう一度試します。残ったままの場合は、ユーザーに Gemini の入力欄を空にしてもらってください"))
         draft = _draft(ui)
     if draft:
         raise Busy(T("Gemini 的輸入框裡有使用者還沒送出的文字，沒有覆蓋它", "Gemini's input box has unsent text from the user; did not overwrite it", "Gemini の入力欄にユーザーの未送信の文章があるため、上書きしていません"))
@@ -769,16 +817,130 @@ def _row(ui: UI, chat):
     return next((b for b in _rows(ui) if ui.ident(b) == chat), None)
 
 
-def _find_row(ui: UI, chat, tries=4, gap=1.0):
+def _slow():
+    return Busy(T("Gemini 反應很慢，側欄還沒讀完，稍後再試", "Gemini is responding slowly and the sidebar is not fully read yet; will try again", "Gemini の反応が遅く、サイドバーをまだ読み終えていません。後でもう一度試します"))
+
+
+def _find_row(ui: UI, chat, tries=4, gap=1.0, at_desk=False):
     for left in range(tries - 1, -1, -1):
-        if (row := _row(ui, chat)) or not left:
+        if row := _row(ui, chat):
             return row
-        time.sleep(gap)
+        if (row := _seek(ui, chat, at_desk)) or row is None:
+            return row
+        if left:
+            time.sleep(gap)
+            ui.fresh()
+    box = _side(ui)[0]
+    rows = ui.attr(box, "AXRows") if box is not None else []
+    if rows is None or len(rows) > 60:
+        raise _slow()
+    return None
+
+
+def _side(ui: UI):
+    box = ui.find(ui.main(), lambda e: ui.role(e) == "AXOutline", limit=1)
+    bar = ui.attr(ui.attr(box[0], "AXParent"), "AXVerticalScrollBar") if box else None
+    return (box[0] if box else None), (bar if bar is not None and isinstance(ui.attr(bar, "AXValue"), (int, float)) else None)
+
+
+_left = {}
+
+
+def _seek(ui: UI, chat, at_desk=False, limit=40):
+    box, bar = _side(ui)
+    if bar is None:
+        return False
+    was, end = ui.attr(bar, "AXValue") or 0, time.monotonic() + limit
+    at, top, holes, lost, twice = _left.pop(chat, (0, 0, False, False, False))
+    if time.monotonic() - at > 600:
+        top, holes, lost, twice = 0, False, False, False
+    top = max(top - 20, 0)
+    old, total, seen, stop, stuck, why = {}, 0, 0, None, 0, _slow()
+
+    def page():
+        now, blank = {}, 0
+        for r in (rows := ui.attr(box, "AXVisibleRows") or []):
+            if time.monotonic() > end:
+                return now, None
+            if not ui.attr(r, "AXChildren"):
+                blank += 1
+            now.update((ui.ident(b), b) for b in _buttons(ui, [r]))
+        return now, blank if rows else None
+    while time.monotonic() < end:
+        if not at_desk and ui.active():
+            why = Busy(T("使用者正在用 Gemini，沒有動它", "The user is using Gemini; left it alone", "ユーザーが Gemini を使用中のため、操作していません"))
+            break
+        total = len(ui.attr(box, "AXRows") or []) or total
+        seen = len(ui.attr(box, "AXVisibleRows") or []) or seen
+        if not total:
+            time.sleep(0.5)
+            continue
+        pos = min(1.0, top / max(total - seen, 1))
+        ui.set(bar, "AXValue", pos)
+        read = False
+        for pause in (0.12, 0.3, 0.5, 0.8):
+            time.sleep(pause)
+            ui.fresh()
+            now, blank = page()
+            if chat in now:
+                return now[chat]
+            read = read or blank == 0 or (blank is not None and bool(now))
+            if blank == 0 and now.keys() - old.keys():
+                break
+        if _screen_locked():
+            raise Locked(T("螢幕鎖定中，還沒送出", "The screen is locked; not sent yet", "画面がロックされています（未送信）"))
+        if not read and stuck < 3:
+            stuck += 1
+            continue
+        stuck, lost, holes = 0, lost or not read, holes or blank != 0
+        old = now
+        if stop is not None and (pos >= 1 or top + seen > stop):
+            if lost:
+                top, stop, holes, lost, twice = 0, None, False, False, False
+                break
+            if holes and not twice:
+                top, stop, holes, twice, old = 0, None, False, True, {}
+                continue
+            ui.set(bar, "AXValue", was)
+            return None
+        if pos < 1:
+            top += max(seen - 3, 1) if seen else 8
+            continue
+        t0 = time.monotonic()
+        while (more := len(ui.attr(box, "AXRows") or [])) <= total and time.monotonic() - t0 < 3:
+            time.sleep(0.3)
+        if _screen_locked():
+            raise Locked(T("螢幕鎖定中，還沒送出", "The screen is locked; not sent yet", "画面がロックされています（未送信）"))
+        if more > total:
+            top = max(total - seen - 3, 0)
+        elif more:
+            top, stop, old = 0, 40, {}
+    ui.set(bar, "AXValue", was)
+    _left[chat] = (time.monotonic(), top if stop is None else total, holes, lost, twice)
+    raise why
+
+
+def _to_top(ui: UI):
+    bar = _side(ui)[1]
+    if bar is None or (ui.attr(bar, "AXValue") or 0) <= 0:
+        return False
+    ui.set(bar, "AXValue", 0.0)
+    time.sleep(0.5)
+    return True
 
 
 def _rows(ui: UI):
-    box = ui.find(ui.main(), lambda e: ui.role(e) == "AXOutline", limit=1)
-    for row in (ui.attr(box[0], "AXRows") or []) if box else []:
+    box = next(iter(ui.find(ui.main(), lambda e: ui.role(e) == "AXOutline", limit=1)), None)
+    if box is None:
+        return
+    rows = ui.attr(box, "AXVisibleRows")
+    if not rows and len(rows := ui.attr(box, "AXRows") or []) > 60:
+        return
+    yield from _buttons(ui, rows)
+
+
+def _buttons(ui: UI, rows):
+    for row in rows:
         for b in ui.find(row, lambda e: ui.role(e) == "AXButton", limit=1):
             if (ui.ident(b) or "").startswith("sidebar.conversation."):
                 yield b
@@ -792,19 +954,24 @@ def _row_on(ui, b):
     return ui.attr(b, "AXSelected") is True
 
 
-def _opened(ui: UI, chat):
+def _opened(ui: UI, chat, sure=False):
     on = next((b for b in _rows(ui) if _row_on(ui, b)), None)
-    return on is None or ui.ident(on) == chat
+    return not sure if on is None else ui.ident(on) == chat
 
 
 def _chat_id(ui: UI, skip=()):
-    t0 = time.monotonic()
+    t0, moved = [time.monotonic()], []
 
     def pick():
         title = ui.title()
         same = [b for b in _rows(ui) if title and same_chat(ui.label(b), title) and ui.ident(b) not in skip]
         on = next((b for b in same if _row_on(ui, b)), None)
-        if on is None and same and time.monotonic() - t0 >= 3:
+        if on is None and not moved and time.monotonic() - t0[0] >= 1:
+            moved.append(True)
+            if _to_top(ui):
+                t0[0] = time.monotonic()
+                return None
+        if on is None and same and time.monotonic() - t0[0] >= 3:
             on = same[0]
         return ui.ident(on) if on is not None else None
     return ui.wait(pick,
@@ -884,12 +1051,17 @@ def _init_once(count, log, timeout, renew, idle, done, front=None):
     with lock():
         ui = UI()
         files.prepare(files.ROOT)
+
+        def still_idle():
+            if idle and (why := _not_ready(idle)):
+                raise UserBack(T(f"先不動 Gemini：{why}。之後閒置時接著做", f"Leaving Gemini alone: {why}. Will continue the next time the computer is idle", f"Gemini の操作を見合わせます：{why}。次に操作が止まったときに続けます"))
+        still_idle()
         old = slots()
         names = [f"slot-{i}" for i in range(1, count + 1)]
         if renew:
             todo = [n for n in names if n not in done]
         else:
-            todo = [n for n in names if n not in old or old[n].get("retired") or not _find_row(ui, old[n]["chat"])]
+            todo = [n for n in names if n not in old or old[n].get("retired") or not _find_row(ui, old[n]["chat"], at_desk=not idle)]
         busy = [n for n in todo if n in old and _busy(old[n])]
         if busy:
             raise Busy(T(f"{'、'.join(busy)} 還有工作在跑，等做完再{'換新' if renew else '重建'}", f"{', '.join(busy)} still has a job running; {'renew' if renew else 'rebuild'} after it finishes",
@@ -897,9 +1069,8 @@ def _init_once(count, log, timeout, renew, idle, done, front=None):
         if not todo:
             return old
         if idle:
-            if (why := _not_ready(idle)):
-                raise UserBack(T(f"先不動 Gemini：{why}。之後閒置時接著做", f"Leaving Gemini alone: {why}. Will continue the next time the computer is idle", f"Gemini の操作を見合わせます：{why}。次に操作が止まったときに続けます"))
-            if _draft(ui):
+            still_idle()
+            if (draft := _draft(ui)) and not _left_behind(draft):
                 raise Busy(T("Gemini 的輸入框有還沒送出的內容，沒有動它，之後閒置時再試", "Gemini's input box has unsent text; left it alone and will try again at the next idle moment", "Gemini の入力欄に未送信の内容があるため、操作していません。次に操作が止まったときにもう一度試します"))
             log(T(f"電腦閒置中，把 Gemini 叫到前面建 {len(todo)} 個對話，約 {len(todo) * 10} 秒", f"Computer is idle. Bringing Gemini to the front to create {len(todo)} chats, about {len(todo) * 10} seconds",
                   f"パソコンの操作が止まっています。Gemini を前面に出して、チャットを {len(todo)} 個作ります（約 {len(todo) * 10} 秒）"))
@@ -1000,7 +1171,11 @@ def _make_slots(ui, todo, guard, log, done, away=False):
         if attach(ui, stage) is True:
             log(T(f"Gemini 要求存取 {stage}，已按「允許」", f"Gemini asked to access {stage}; clicked Allow", f"Gemini が {stage} へのアクセスを求めたため、「許可」を押しました"))
         guard()
-        seen = {ui.ident(b) for b in _rows(ui)}
+        _to_top(ui)
+        for _ in range(3):
+            if seen := {ui.ident(b) for b in _rows(ui)}:
+                break
+            time.sleep(0.5)
         try:
             submit(ui, HELLO.format(name=name), at_desk=True, track={"log": log, "notice_wait": 0 if away else NOTICE_WAIT})
         except Declined:
@@ -1070,11 +1245,10 @@ def submit(ui: UI, prompt: str, at_desk=False, track=None):
         raise Busy(T("使用者剛剛開始用 Gemini，沒有送出", "The user just started using Gemini; did not send", "ユーザーが Gemini を使い始めたため、送信していません"))
     _mark_draft(prompt)
     err = ui.set(ta, "AXValue", prompt)
-    if err != 0 or (ui.attr(ta, "AXValue") or "").strip() != prompt.strip():
+    if not _filled(ui, ta, prompt):
         if screen_locked():
             raise Locked(T("螢幕鎖定中，還沒送出", "The screen is locked; not sent yet", "画面がロックされています（未送信）"))
-        ui.set(ta, "AXValue", "")
-        _mark_draft(None)
+        _wipe(ui, ta, prompt)
         raise DeskError(T(f"內容填不進輸入框（{len(prompt)} 字，AXError {err}）。太長的話改放進資料夾，用 --folder 送", f"Could not fill the input box ({len(prompt)} characters, AXError {err}). If it is too long, put it in a folder and send with --folder",
                           f"入力欄に内容を入れられませんでした（{len(prompt)} 文字、AXError {err}）。長すぎる場合は、フォルダに入れて --folder で送ってください"))
 
@@ -1086,8 +1260,7 @@ def submit(ui: UI, prompt: str, at_desk=False, track=None):
     except DeskError:
         if screen_locked():
             raise Locked(T("螢幕鎖定中，還沒送出", "The screen is locked; not sent yet", "画面がロックされています（未送信）"))
-        ui.set(ta, "AXValue", "")
-        _mark_draft(None)
+        _wipe(ui, ta, prompt)
         raise
     try:
         track["media_before"] = media(ui)
@@ -1095,31 +1268,25 @@ def submit(ui: UI, prompt: str, at_desk=False, track=None):
         pass
     track["pressed"] = True
     log = track.get("log")
+    failed = None
     try:
         ui.press(b, T("送出", "send", "送信"))
-    except DeskError:
-        if _sent(ui, ta, prompt, log=log):
+    except DeskError as e:
+        failed = e
+    got = _sent(ui, prompt, 30, log)
+    if got in ("sent", "unseen"):
+        if got == "sent":
             _mark_draft(None)
-            return
-        ui.set(_textarea(ui) or ta, "AXValue", "")
-        _mark_draft(None)
-        raise DeskError(T("按送出時出錯，Gemini 也沒開始做。為了不重複送出，沒有再按。請重新送件", "Sending failed and Gemini did not start. To avoid sending twice, did not click again. Send the job again",
-                          "送信時にエラーが起き、Gemini も作業を始めていません。二重送信を避けるため、もう一度は押していません。ジョブを送り直してください"))
-    waited = []
-    if _sent(ui, ta, prompt, wait=5, log=log, waited=waited):
-        _mark_draft(None)
         return
-    if _task_notice(ui):
+    if got == "notice":
         return _wait_notice(ui, ta, prompt, log, track.get("notice_wait", NOTICE_WAIT))
-    if waited:
-        ui.set(_textarea(ui) or ta, "AXValue", "")
-        _mark_draft(None)
-        raise DeskError(T("按送出的同時螢幕鎖定，解鎖後確認沒有送出，輸入框已清掉。可以重新送件", "The screen locked just as send was clicked; after unlocking, it was confirmed not sent and the input box was cleared. You can send the job again",
-                          "送信ボタンを押すと同時に画面がロックされました。解除後に未送信であることを確認し、入力欄を消去しました。ジョブを送り直して構いません"))
-    _mark_draft(None)
-    raise DeskError(T("按了送出，但輸入框裡的內容還在、Gemini 也沒開始做。為了不重複送出，沒有再按。"
-                    "請使用者看一下 Gemini 的輸入框，送出或清掉後再重跑", "Clicked send, but the text is still in the input box and Gemini has not started. To avoid sending twice, did not click again. Ask the user to check Gemini's input box, send or clear it, then run again",
-                      "送信ボタンを押しましたが、入力欄に内容が残っており、Gemini も作業を始めていません。二重送信を避けるため、もう一度は押していません。ユーザーに Gemini の入力欄を確認し、送信するか消去してもらってから、もう一度実行してください"))
+    _wipe(ui, ta, prompt)
+    if failed:
+        raise DeskError(T("按送出時出錯，Gemini 也沒開始做。為了不重複送出，沒有再按。請重新送件", "Sending failed and Gemini did not start. To avoid sending twice, did not click again. Send the job again",
+                          "送信時にエラーが起き、Gemini も作業を始めていません。二重送信を避けるため、もう一度は押していません。ジョブを送り直してください")) from failed
+    raise DeskError(T("按了送出，但 Gemini 沒有反應，這件沒有送出。為了不重複送出，沒有再按。可以重新送件，留在輸入框的內容會自動清掉",
+                      "Clicked send, but Gemini did not respond, so this job was not sent. To avoid sending twice, did not click again. You can send it again; the text left in the input box is cleared automatically",
+                      "送信ボタンを押しましたが、Gemini が反応せず、このジョブは送信されていません。二重送信を避けるため、もう一度は押していません。もう一度送信できます。入力欄に残った内容は自動で消去されます"))
 
 
 NOTICE_WAIT = 600
@@ -1137,47 +1304,53 @@ def _wait_notice(ui: UI, ta, prompt, log, limit):
     while True:
         try:
             ui.fresh()
-            if not _task_notice(ui):
+            if not _task_notice(ui) and (got := _sent(ui, prompt, 30, log)) != "notice":
                 break
         except Locked:
             _until_unlocked(log, T("螢幕鎖定中，解鎖後再看", "The screen is locked; will check again after unlocking", "画面がロックされています。解除後に確認します"))
             t0 = time.monotonic()
             continue
+        except DeskError:
+            pass
         if time.monotonic() - t0 >= limit:
             raise NoticeOpen(T("Google 的任務模式說明還開著。請使用者在 Gemini 決定要不要繼續；按「繼續」後 Gemini 會自己送出", "Google's Task mode notice is still open. Ask the user to decide in Gemini; if they continue, Gemini sends it by itself",
                                "Google のタスクモードの説明が開いたままです。ユーザーに Gemini で決めてもらってください。続ける場合は Gemini が自動で送信します"))
         time.sleep(1)
-    ui.wait(lambda: ui.by_id("stop_button") or _textarea(ui), 10, T("輸入框", "input box", "入力欄"))
-    if _sent(ui, _textarea(ui) or ta, prompt, wait=30, log=log):
-        _mark_draft(None)
+    if got in ("sent", "unseen"):
+        if got == "sent":
+            _mark_draft(None)
         return
-    ui.set(_textarea(ui) or ta, "AXValue", "")
-    _mark_draft(None)
+    _wipe(ui, ta, prompt)
     raise Declined(T("沒有同意 Google 的任務模式說明，資料夾、圖片、影音與 PDF 不能送。純文字照常能用，送件時加 --mode chat。改變主意時再執行一次 gemcue init",
                      "Google's Task mode notice was not accepted, so folders, images, media and PDFs cannot be sent. Plain text still works: add --mode chat when sending. Run gemcue init again if you change your mind",
                      "Google のタスクモードの説明に同意していないため、フォルダ・画像・音声・動画・PDF は送れません。テキストだけなら --mode chat を付けて送れます。使いたくなったら gemcue init をもう一度実行してください"))
 
 
-def _sent(ui: UI, ta, prompt, wait=1.5, log=None, waited=None):
+def _sent(ui: UI, prompt, wait, log=None):
     from .ax import screen_locked
     t0 = time.monotonic()
     while True:
         if screen_locked():
             _until_unlocked(log, T("已按送出，螢幕鎖定中，解鎖後確認有沒有送出", "Send was clicked and the screen is locked; will confirm after unlocking", "送信ボタンを押しましたが、画面がロックされています。解除後に、送信できたかどうかを確認します"))
-            if waited is not None:
-                waited.append(True)
-            ta, t0 = _textarea(ui) or ta, time.monotonic()
+            t0 = time.monotonic()
+        waited = time.monotonic() - t0
+        ui.fresh()
         try:
-            stop = ui.by_id("stop_button")
-            value = ui.attr(ta, "AXValue")
+            stop, box = ui.by_id("stop_button"), _textarea(ui)
+            value = ui.attr(box, "AXValue") if box else None
+            notice = not stop and (value is None or waited >= 3) and _task_notice(ui)
         except Locked:
             continue
+        except DeskError:
+            stop = value = notice = None
         if screen_locked():
             continue
-        if stop or (value or "").strip() != prompt.strip():
-            return True
-        if time.monotonic() - t0 >= wait:
-            return False
+        if stop or (value is not None and value.strip() != prompt.strip()):
+            return "sent"
+        if notice:
+            return "notice"
+        if waited >= wait:
+            return "unseen" if value is None else "not"
         time.sleep(0.3)
 
 
@@ -1295,6 +1468,8 @@ def read(jid=None):
     if st["pending"]:
         raise UsageError(T(f"{st['id']} 還沒取回結果，用 gemcue wait --job {st['id']}", f"{st['id']} has not been collected yet; use gemcue wait --job {st['id']}",
                            f"{st['id']} の結果をまだ受け取っていません。gemcue wait --job {st['id']} を使ってください"))
+    if st.get("lost"):
+        raise _lost(st)
     if "reply" not in st:
         raise UsageError(T(f"{st['id']} 沒有存回覆（這一件是舊版送的）", f"{st['id']} has no saved reply (sent by an older version)", f"{st['id']} の応答は保存されていません（古いバージョンで送ったジョブです）"))
     res = {"status": "ok", "job": st["id"], "mode": "task" if st.get("folder") else "chat", "reply": st["reply"],
@@ -1336,26 +1511,41 @@ def _here(ui: UI, st):
     return any(_starts(ui.label(h), st["head"]) for h in hs)
 
 
+def _lost(st):
+    err = ChatUnknown(T(f"{st['id']} 送出後沒記到是哪個對話，工具找不回結果。回覆在 Gemini 側欄最新的對話裡，"
+                        f"開頭是「{st.get('first', '')}」。不要重送，請使用者自己看", f"{st['id']} was sent, but which chat it went to was not recorded, so the tool cannot fetch the result. The reply is in the newest chat in Gemini's sidebar, starting with \"{st.get('first', '')}\". Do not send it again; ask the user to look",
+                        f"{st['id']} は送信済みですが、どのチャットに送ったかを記録できず、結果を取得できません。応答は Gemini のサイドバーで一番新しいチャットにあり、「{st.get('first', '')}」で始まります。再送せず、ユーザーに確認してもらってください"))
+    err.job, err.sent = st["id"], True
+    return err
+
+
 def _go(ui: UI, st):
     if not st.get("chat"):
         if _here(ui, st):
             st["chat"] = _chat_id(ui)
+            if st.pop("lost", None):
+                st["pending"] = True
             save_job(st)
             return
-        st["pending"] = False
+        st.update(pending=False, lost=True)
         save_job(st)
-        raise DeskError(T(f"{st['id']} 送出後沒記到是哪個對話，工具找不回結果。回覆在 Gemini 側欄最新的對話裡，"
-                        f"開頭是「{st.get('first', '')}」。不要重送，請使用者自己看", f"{st['id']} was sent, but which chat it went to was not recorded, so the tool cannot fetch the result. The reply is in the newest chat in Gemini's sidebar, starting with \"{st.get('first', '')}\". Do not send it again; ask the user to look",
-                          f"{st['id']} は送信済みですが、どのチャットに送ったかを記録できず、結果を取得できません。応答は Gemini のサイドバーで一番新しいチャットにあり、「{st.get('first', '')}」で始まります。再送せず、ユーザーに確認してもらってください"))
-    row = _find_row(ui, st["chat"])
-    if row and same_chat(ui.label(row), ui.title()) and _here(ui, st) and _opened(ui, st["chat"]):
+        raise _lost(st)
+    def there():
+        return row and same_chat(ui.label(row), ui.title()) and _here(ui, st) and _opened(ui, st["chat"], sure=True)
+    row = _row(ui, st["chat"])
+    if there():
         return
     _hands_off(ui)
+    if not row:
+        row = _find_row(ui, st["chat"])
+        if there():
+            return
     if not row:
         raise DeskError(T("側欄裡讀不到這一件的對話。側欄收起來的話請展開；沒有收起來的話，過一會再執行一次", "Cannot read this job's chat in the sidebar. Expand the sidebar if it is collapsed; otherwise run this again in a moment",
                           "このジョブのチャットをサイドバーで読み取れません。サイドバーを閉じている場合は開いてください。開いている場合は、少し待ってからもう一度実行してください"))
     ui.press(row, T("切換對話", "switch chat", "チャットの切り替え"))
-    ui.wait(lambda: _here(ui, st) and _opened(ui, st["chat"]), 8, T("切換對話", "switch chat", "チャットの切り替え"))
+    t0 = time.monotonic()
+    ui.wait(lambda: _here(ui, st) and _opened(ui, st["chat"], sure=time.monotonic() - t0 < 3), 8, T("切換對話", "switch chat", "チャットの切り替え"))
     time.sleep(0.5)
     _hands_off(ui)
 
@@ -1908,8 +2098,11 @@ def run(*args, **kw):
             st, sent_before = hold
             if e.job is None and (st.get("sent") != sent_before or kw.get("resume")):
                 e.job = st["id"]
+            prompt = kw.get("prompt", args[0] if args else None)
             e.sent = st.get("sent") != sent_before
-            if not e.sent and kw.get("prompt", args[0] if args else None):
+            if isinstance(e, ChatUnknown) and not prompt:
+                e.sent = True
+            if not e.sent and prompt:
                 from .status import note
                 note(st["cwd"], e)
         raise
@@ -2112,7 +2305,7 @@ def _run(hold, prompt=None, folder=None, model=None, effort=None, timeout=None, 
             _when_free(go, queue, log, lock_wait)
         note(st["cwd"])
         log(T(f"已送出任務 {st['id']}，等 Gemini 回覆", f"Sent job {st['id']}; waiting for Gemini's reply", f"ジョブ {st['id']} を送信しました。Gemini の応答を待っています"))
-    elif not st["pending"]:
+    elif not st["pending"] and not st.get("lost"):
         if not task:
             if "reply" not in st:
                 raise UsageError(T(f"{st['id']} 已經取回結果了，這一件沒有存回覆", f"{st['id']} was already collected and has no saved reply", f"{st['id']} は結果を受け取り済みのため、応答は保存されていません"))

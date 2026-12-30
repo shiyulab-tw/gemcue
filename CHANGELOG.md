@@ -2,6 +2,21 @@
 
 All notable changes to gemcue are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.9]
+
+### Changed
+
+- Messages and the installer say Grok Build, formerly Cursor.
+
+### Fixed
+
+- Reserved chats further down Gemini's sidebar are found again. Gemini only fills in the rows on screen, so after restarting Gemini older chats looked deleted and gemcue suggested creating them again. gemcue now scrolls the sidebar in the background to find them, only while you are not using Gemini.
+- When Gemini is slow to show the text, gemcue waits instead of reporting that the text does not fit.
+- Text that gemcue leaves in the input box no longer blocks later jobs. It is cleared by the next job, and text you typed yourself is still never touched.
+- When Gemini does not respond to Send, gemcue waits 30 seconds instead of 5 before reporting that the job was not sent.
+- When the screen locks or Google's Task mode notice appears late, right after Send, gemcue no longer reports a job as not sent while Gemini may still send it.
+- When gemcue cannot tell which chat a sent message went to, it asks you to read the reply in Gemini. It no longer also suggests waiting again, which could not work.
+
 ## [0.1.8]
 
 ### Added
