@@ -2,7 +2,9 @@
 
 [English](https://github.com/shiyulab-tw/gemcue/blob/main/README.en.md)｜[日本語](https://github.com/shiyulab-tw/gemcue/blob/main/README.ja.md)
 
-讓 AI agent 用一行指令，把工作交給 Mac 上的 Gemini 桌面版處理，並取回結果。
+**AI agent 專心推進主線，其他任務讓 Gemini 發揮所長。**
+
+使用 AI agent 時，改文字、翻譯、看畫面、做圖，都可以透過 gemcue 交給 Mac 上的 Gemini，結果會自動放回專案。
 
 ![示意動畫：在終端機送出一份文案，Gemini 在後面處理，結果回到終端機](https://raw.githubusercontent.com/shiyulab-tw/gemcue/main/docs/demo.gif)
 
@@ -14,7 +16,7 @@ gemcue -p "把登入頁的錯字改掉" --folder ./專案 --for edit
 gemcue -p "照需求.md 取 10 個 App 名稱，存成 names.md" --folder ./命名
 ```
 
-用的是你自己的 Gemini 帳號與方案，不需要 API 金鑰。Claude Code、Codex、GitHub Copilot、Antigravity，或其他能執行指令的 agent 都能用，也能接 MCP。
+gemcue 免費。交給 Gemini 的任務會使用你的 Gemini 帳號額度，依原本的方案計算，不需要另外付費申請 API。Claude Code、Codex、GitHub Copilot、Grok Build（原 Cursor）、opencode、Antigravity，或其他能執行指令的 agent 都能用，也能接 MCP。
 
 ## 在背景執行
 
@@ -91,7 +93,7 @@ open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibil
 
 | 你的 agent | 做法 |
 |---|---|
-| Claude Code、GitHub Copilot、Antigravity、Cursor、opencode、Codex | 安裝檔版設定完成時已經接好，之後才安裝的也會自動接上。uv 版執行一次 `gemcue connect`，所有專案的新對話都能用 |
+| Claude Code、GitHub Copilot、Antigravity、Grok Build、opencode、Codex | 安裝檔版設定完成時已經接好，之後才安裝的也會自動接上。uv 版執行一次 `gemcue connect`，所有專案的新對話都能用 |
 | 其他會讀 `AGENTS.md` 的 agent | 在專案裡執行 `gemcue agents-md --write` |
 | Codex，想自己設定 | 執行 `gemcue mcp --print-config`，把 Codex 那段貼進 `~/.codex/config.toml`。Codex 預設在沙盒裡執行指令，直接執行 `gemcue` 會被擋下，所以要改用 MCP |
 | 其他支援 MCP 的 agent | 執行 `gemcue mcp --print-config`，把對應的那段設定貼進 agent |

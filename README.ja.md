@@ -2,7 +2,9 @@
 
 [繁體中文](https://github.com/shiyulab-tw/gemcue/blob/main/README.md)｜[English](https://github.com/shiyulab-tw/gemcue/blob/main/README.en.md)
 
-AI エージェントがコマンド 1 行で Mac の Gemini デスクトップアプリに作業を渡し、結果を受け取るためのツールです。
+**AI エージェントは本題に集中。ほかの作業は得意な Gemini へ。**
+
+AI エージェントでの作業中に、文章の修正、翻訳、画面のチェック、画像の生成を、gemcue で Mac の Gemini に任せられます。結果は自動でプロジェクトに戻ります。
 
 ![動作デモ：ターミナルから原稿を送ると、Gemini がバックグラウンドで処理し、結果がターミナルに戻る](https://raw.githubusercontent.com/shiyulab-tw/gemcue/main/docs/demo.ja.gif)
 
@@ -14,7 +16,7 @@ gemcue -p "ログイン画面の誤字を直して" --folder ./project --for edi
 gemcue -p "brief.md をもとにアプリ名を 10 個考えて names.md に保存して" --folder ./naming
 ```
 
-自分の Gemini アカウントとプランをそのまま使います。API キーは不要です。Claude Code、Codex、GitHub Copilot、Antigravity のほか、コマンドを実行できるエージェントならどれでも使えます。MCP にも対応しています。
+gemcue は無料です。Gemini に任せた作業には、今お使いの Gemini プランの利用枠を使います。API を別に契約する必要はありません。Claude Code、Codex、GitHub Copilot、Grok Build（旧 Cursor）、opencode、Antigravity のほか、コマンドを実行できるエージェントならどれでも使えます。MCP にも対応しています。
 
 コマンドのメッセージ、`gemcue guide`、メニューバーの表示は日本語に対応しています。
 
@@ -93,7 +95,7 @@ open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibil
 
 | エージェント | 手順 |
 |---|---|
-| Claude Code、GitHub Copilot、Antigravity、Cursor、opencode、Codex | インストーラ版では設定時に自動でつながり、あとからインストールしたものもつながります。uv 版は `gemcue connect` を一度実行します。すべてのプロジェクトの新しいチャットで使えます |
+| Claude Code、GitHub Copilot、Antigravity、Grok Build、opencode、Codex | インストーラ版では設定時に自動でつながり、あとからインストールしたものもつながります。uv 版は `gemcue connect` を一度実行します。すべてのプロジェクトの新しいチャットで使えます |
 | `AGENTS.md` を読むその他のエージェント | プロジェクト内で `gemcue agents-md --write` |
 | Codex を自分で設定する場合 | `gemcue mcp --print-config` を実行し、Codex の部分を `~/.codex/config.toml` に貼り付けます。Codex はデフォルトでコマンドをサンドボックス内で実行し、`gemcue` を直接実行するとブロックされるため、MCP を使います |
 | MCP に対応 | `gemcue mcp --print-config` を実行し、該当する設定を貼り付け |

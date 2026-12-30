@@ -2,7 +2,9 @@
 
 [繁體中文](https://github.com/shiyulab-tw/gemcue/blob/main/README.md) | [日本語](https://github.com/shiyulab-tw/gemcue/blob/main/README.ja.md)
 
-One command that lets an AI agent hand work to the Gemini desktop app on your Mac and collect the result.
+**Keep your AI agent on the main work. Let Gemini do what it does best.**
+
+When you work with an AI agent, gemcue can send copy edits, translations, UI reviews, and image generation to Gemini on your Mac. Results go back into your project automatically.
 
 ![Illustration: a draft is sent from the terminal, Gemini works behind it, and the result returns to the terminal](https://raw.githubusercontent.com/shiyulab-tw/gemcue/main/docs/demo.en.gif)
 
@@ -14,7 +16,7 @@ gemcue -p "Fix the typos on the login page" --folder ./project --for edit
 gemcue -p "Suggest 10 app names from brief.md; save them as names.md" --folder ./naming
 ```
 
-It uses your own Gemini account and plan. No API key. Works with Claude Code, Codex, GitHub Copilot, Antigravity, or any agent that can run a command, and also supports MCP.
+gemcue is free. Tasks you hand to Gemini count toward your Gemini account's limits, under the plan you already have. You don't need to pay for API access. Works with Claude Code, Codex, GitHub Copilot, Grok Build (formerly Cursor), opencode, Antigravity, or any agent that can run a command, and also supports MCP.
 
 ## Runs in the background
 
@@ -91,7 +93,7 @@ Pick one:
 
 | Your agent | What to do |
 |---|---|
-| Claude Code, GitHub Copilot, Antigravity, Cursor, opencode or Codex | The installer version connects them during setup, and connects agents you install later. With uv, run `gemcue connect` once; it covers new chats in every project |
+| Claude Code, GitHub Copilot, Antigravity, Grok Build, opencode or Codex | The installer version connects them during setup, and connects agents you install later. With uv, run `gemcue connect` once; it covers new chats in every project |
 | Another agent that reads `AGENTS.md` | Run `gemcue agents-md --write` in the project folder |
 | Codex (manual setup) | Run `gemcue mcp --print-config` and paste the Codex section into `~/.codex/config.toml`. Codex runs commands in a sandbox by default, which blocks `gemcue`, so it needs MCP |
 | Supports MCP | Run `gemcue mcp --print-config` and paste the matching snippet into the agent's settings |
