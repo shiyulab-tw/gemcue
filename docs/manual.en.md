@@ -50,7 +50,7 @@ It is fine to stop halfway. Click the menu bar icon and press the main button on
 The uv method needs git; on a new Mac, run `xcode-select --install` first to get the Command Line Tools. Then run:
 
 ```bash
-uv tool install git+https://github.com/shiyulab-tw/gemcue@v0.1.10
+uv tool install git+https://github.com/shiyulab-tw/gemcue@v0.1.11
 ```
 
 After installing, run:

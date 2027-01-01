@@ -387,6 +387,10 @@ def cmd_doctor(argv):
     checks.append(("accessibility", t, T(f"{ax.settings_page()}（{ax.host_app()}）", f"{ax.settings_page()} ({ax.host_app()})", f"{ax.settings_page()}（{ax.host_app()}）") if t else
                    T(f"尚未授權：請在「系統設定 > 隱私權與安全性 > {ax.settings_page()}」加入「{ax.host_app()}」並打開開關", f"Not allowed yet: in System Settings > Privacy & Security > {ax.settings_page()}, add \"{ax.host_app()}\" and turn it on",
                      f"未許可：「システム設定」>「プライバシーとセキュリティ」>「{ax.settings_page()}」で「{ax.host_app()}」を追加してオンにしてください")))
+    box = core.input_box() if t and app and on and not ax.screen_locked() else None
+    if box is False:
+        checks.append(("input_box", None, T("提醒：Gemini 沒有顯示輸入框，可能停在 Google 的說明、訂閱通知或登入畫面。請使用者打開 Gemini 看一下", "Note: Gemini is not showing its input box. It may be on a Google notice, a subscription message or the sign-in screen. Ask the user to open Gemini and check",
+                                            "注意：Gemini に入力欄が表示されていません。Google からのお知らせ、サブスクリプションの通知、ログイン画面のいずれかが表示されている可能性があります。ユーザーに Gemini を開いて確認してもらってください")))
     if ax.screen_locked():
         checks.append(("unlocked", None, T("螢幕鎖定中：現在送件會排隊，解鎖後才送出", "The screen is locked: jobs will queue and be sent after unlocking", "画面がロックされています。ジョブは順番待ちになり、解除後に送信されます")))
     if other := _another():
@@ -402,7 +406,7 @@ def cmd_doctor(argv):
     if a.json:
         print(dump({"status": "ok" if ok else "error", "code": 0 if ok else 3, "gemini_version": version, "gemini_tested": tested,
                           "checks": [{"name": n, "ok": bool(v), "detail": str(d)} for n, v, d in checks if v is not None],
-                          "screen_locked": ax.screen_locked(), **({"other": other} if other else {}),
+                          "screen_locked": ax.screen_locked(), **({"input_box": box} if box is not None else {}), **({"other": other} if other else {}),
                           "slots": len(have), "slots_busy": busy, "slots_spare": spare, "slots_retired": off}, indent=2))
     else:
         for _, v, d in checks:

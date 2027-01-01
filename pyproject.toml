@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "gemcue"
-version = "0.1.10"
+version = "0.1.11"
 description = "Let any AI agent hand work to the Gemini desktop app on macOS with one command and get the results back"
 readme = "README.md"
 requires-python = ">=3.11"

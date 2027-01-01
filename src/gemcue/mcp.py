@@ -132,6 +132,9 @@ def _next(tool, code, res):
     if res.get("reason") == "history_off":
         return T("請使用者在 Gemini 打開「Gemini 記錄」（步驟在 error），打開後再呼叫一次。不要替他打開", "Ask the user to turn on Gemini History (steps are in error), then call it again. Do not turn it on for them",
                  "ユーザーに Gemini の履歴をオンにしてもらい（手順は error）、その後もう一度呼び出してください。代わりにオンにしないでください")
+    if res.get("reason") == "gemini_needs_user":
+        return T("請使用者打開 Gemini，處理畫面上的說明、通知或登入，再呼叫一次。不要一直重試", "Ask the user to open Gemini and deal with the notice, message or sign-in on screen, then call this tool again. Do not keep retrying",
+                 "ユーザーに Gemini を開いてもらい、表示されているお知らせ・通知・ログイン画面に対応してもらってから、もう一度呼び出してください。繰り返し再試行しないでください")
     if res.get("reason") == "chat_unknown":
         return T("請使用者自己在 Gemini 看這一件的回覆（開頭在 error）。不要重送，也不用再等", "Ask the user to read this reply in Gemini themselves (its first words are in error). Do not send again, and there is no need to keep waiting",
                  "この件の応答は、ユーザーに Gemini で直接確認してもらってください（冒頭は error にあります）。再送も、待ち続ける必要もありません")

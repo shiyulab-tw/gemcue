@@ -11,7 +11,7 @@ from pathlib import Path
 from . import files, system
 from .ax import UI, borrowed_clipboard, names, plain, second
 from .markdown import from_html
-from .errors import Busy, ChatUnknown, Declined, DeskError, HistoryOff, Incomplete, Locked, NeedsInput, NeedWindow, NoChoice, NoSpare, NoticeOpen, NothingPending, NotReady, NotRunning, Refused, Sandboxed, Stuck, Timeout, Unavailable, UsageError, UsageLimit, T, internal, sep
+from .errors import Busy, ChatUnknown, Declined, DeskError, HistoryOff, Incomplete, Locked, NeedsInput, NeedsUser, NeedWindow, NoChoice, NoSpare, NoticeOpen, NothingPending, NotReady, NotRunning, Refused, Sandboxed, Stuck, Timeout, Unavailable, UsageError, UsageLimit, T, internal, sep
 
 STATE = system.DATA
 SLOTS = 3
@@ -160,6 +160,40 @@ def _textarea(ui: UI):
     return ui.first(lambda e: ui.role(e) == "AXTextArea")
 
 
+def input_box():
+    try:
+        return bool(_textarea(UI()))
+    except Exception:
+        return None
+
+
+BOX_WAIT = 15
+
+
+def _need_box(ui: UI):
+    try:
+        return ui.wait(lambda: _textarea(ui), BOX_WAIT, T("輸入框", "input box", "入力欄"))
+    except DeskError as e:
+        if type(e) is not DeskError:
+            raise
+        raise NeedsUser(T("Gemini 沒有顯示輸入框，可能停在 Google 的說明、訂閱通知或登入畫面，所以沒有送出。請使用者打開 Gemini 處理那個畫面，再執行一次",
+                          "Gemini is not showing its input box. It may be on a Google notice, a subscription message or the sign-in screen, so nothing was sent. Ask the user to open Gemini and deal with that screen, then run the same command again",
+                          "Gemini に入力欄が表示されていません。Google からのお知らせ、サブスクリプションの通知、ログイン画面のいずれかが表示されている可能性があるため、送信していません。ユーザーに Gemini を開いて対応してもらってから、同じコマンドをもう一度実行してください")) from e
+
+
+def _look(ui: UI, fn, secs, what):
+    for _ in range(2):
+        try:
+            return ui.wait(fn, secs, what)
+        except DeskError as e:
+            if type(e) is not DeskError:
+                raise
+        if _textarea(ui):
+            return fn() or None
+        _need_box(ui)
+    return None
+
+
 def _draft(ui: UI):
     ta = _textarea(ui)
     return (ui.attr(ta, "AXValue") or "").strip() if ta else ""
@@ -239,7 +273,8 @@ def _hands_off(ui: UI, at_desk=False):
 
 def open_composer(ui: UI, task: bool, at_desk=False):
     _hands_off(ui, at_desk)
-    b = ui.button(names("SIDEBAR_NEW_CHAT_TITLE", "OMNICHAT_WINDOW_NEW_CHAT"))
+    new = names("SIDEBAR_NEW_CHAT_TITLE", "OMNICHAT_WINDOW_NEW_CHAT")
+    b = ui.button(new) or _need_box(ui) and ui.button(new)
     if not b:
         raise DeskError(T("找不到「新對話」按鈕。側欄收起來的話請展開；也可能是還沒登入", "Cannot find the New chat button. Expand the sidebar if it is collapsed; Gemini may also be signed out",
                           "「新しいチャット」ボタンが見つかりません。サイドバーを閉じている場合は開いてください。まだログインしていない可能性もあります"))
@@ -249,11 +284,8 @@ def open_composer(ui: UI, task: bool, at_desk=False):
                            "Gemini のサイドバーで「Gemini の履歴」をオンにしてください。オフの間はチャットが保存されず、gemcue が結果を受け取れないため、送信していません。オンにしてから、もう一度実行してください"))
     ui.press(b, T("新對話", "New chat", "新しいチャット"))
     want = "chat-input-mode-assign" if task else "chat-input-mode-ask"
-    try:
-        mode = ui.wait(lambda: ui.by_id(want), 12, T("對話／任務切換鈕", "chat/task switch", "チャット／タスクの切り替え"))
-    except Locked:
-        raise
-    except DeskError:
+    mode = _look(ui, lambda: ui.by_id(want), 12, T("對話／任務切換鈕", "chat/task switch", "チャット／タスクの切り替え"))
+    if not mode:
         if not task:
             return
         raise Unavailable(T("這個帳號的 Gemini 桌面版沒有「任務」模式，不能送資料夾。純文字可以改用對話模式（不加 --folder）", "Gemini Desktop on this account has no Task mode, so folders cannot be sent. Plain text works in chat mode (without --folder)",
@@ -870,6 +902,10 @@ def _side(ui: UI):
     return (box[0] if box else None), (bar if bar is not None and isinstance(ui.attr(bar, "AXValue"), (int, float)) else None)
 
 
+def _no_page(ui: UI):
+    return not _textarea(ui) and _side(ui)[0] is None
+
+
 _left = {}
 
 
@@ -1090,6 +1126,10 @@ def _init_once(count, log, timeout, renew, idle, done, front=None):
         if renew:
             todo = [n for n in names if n not in done]
         else:
+            if old and _no_page(ui):
+                _need_box(ui)
+                if _side(ui)[0] is None:
+                    raise _slow()
             todo = [n for n in names if n not in old or old[n].get("retired") or not _find_row(ui, old[n]["chat"], at_desk=not idle)]
         busy = [n for n in todo if n in old and _busy(old[n])]
         if busy:
@@ -1276,7 +1316,7 @@ def _media_after(st, show=False, log=lambda m: None):
 def submit(ui: UI, prompt: str, at_desk=False, track=None):
     from .ax import screen_locked
     track = {} if track is None else track
-    ta = ui.wait(lambda: _textarea(ui), 8, T("輸入框", "input box", "入力欄"))
+    ta = _need_box(ui)
     if (ui.attr(ta, "AXValue") or "").strip() or (not at_desk and ui.active()):
         raise Busy(T("使用者剛剛開始用 Gemini，沒有送出", "The user just started using Gemini; did not send", "ユーザーが Gemini を使い始めたため、送信していません"))
     _mark_draft(prompt)
@@ -1563,6 +1603,8 @@ def _go(ui: UI, st):
                 st["pending"] = True
             save_job(st)
             return
+        if _no_page(ui):
+            raise _slow()
         st.update(pending=False, lost=True)
         save_job(st)
         raise _lost(st)
@@ -1667,15 +1709,10 @@ MENU, ITEMS = "(menu)", "(items)"
 def _choose(ui, model, effort, old, given=("model", "effort"), spent=None, chat=True, auto=None):
     if model or effort:
         had = _had_choice()
-        try:
-            if not _selector(ui):
-                ui.wait(lambda: _selector(ui), 15 if had else 3, T("模型選單", "model menu", "モデルメニュー"))
+        if _selector(ui) or _look(ui, lambda: _selector(ui), 15 if had else 3, T("模型選單", "model menu", "モデルメニュー")):
             _seen_again(MENU)
-        except Locked:
-            raise
-        except DeskError:
-            if had and not _still_none(MENU):
-                raise Busy(T("模型選單鈕一直沒出現，可能是 Gemini 太慢，沒有送出", "The model menu button did not appear, perhaps because Gemini is slow; not sent", "モデルメニューのボタンが現れませんでした。Gemini の反応が遅い可能性があります。送信していません"))
+        elif had and not _still_none(MENU):
+            raise Busy(T("模型選單鈕一直沒出現，可能是 Gemini 太慢，沒有送出", "The model menu button did not appear, perhaps because Gemini is slow; not sent", "モデルメニューのボタンが現れませんでした。Gemini の反応が遅い可能性があります。送信していません"))
     left = []
     for name, want, select in (("model", model, select_model), ("effort", effort, select_effort)):
         if not want:
@@ -1820,6 +1857,9 @@ def _take_slot(ui, st, log=None):
                 _set_slot(name, owner=owner)
             return s
     if not found:
+        if _no_page(ui):
+            _need_box(ui)
+            raise _slow()
         raise NotReady(T("固定對話在 Gemini 裡找不到了，可能被刪掉。請執行 gemcue init --when-idle（電腦閒置時自己完成），或請使用者在電腦前執行 gemcue init", "The reserved chats are gone from Gemini, perhaps deleted. Run gemcue init --when-idle (finishes on its own while the computer is idle), or ask the user to run gemcue init at the computer",
                          "専用チャットが Gemini に見つかりません。削除された可能性があります。gemcue init --when-idle（操作がない間に自動で完了）を実行するか、ユーザーにパソコンの前で gemcue init を実行してもらってください"))
     raise Busy(T("這條線的專屬對話裡 Gemini 還在做別的事", "Gemini is still working on something else in this project's reserved chat", "このプロジェクトの専用チャットで、Gemini が別の作業をしています"))

@@ -107,7 +107,7 @@ folder = "."       # 任務模式沒給 --folder 時附上的資料夾，相對�
 | 0 | 完成 | 讀 `reply` 與新檔 |
 | 1 | 操作畫面失敗 | 結果有 `"sent": true` 就是已經送出了，用 `wait --job` 接回，不要重送。`reason` 是 `chat_unknown` 代表不知道送進哪個對話，不用再等，請使用者自己在 Gemini 看；有 `job` 沒有 `sent` 的照錯誤訊息處理（追問在送出前失敗的，修正後可以再追問一次）；`job` 和 `sent` 都沒有才可以重新送件一次。都不行就把錯誤原文告訴使用者 |
 | 2 | 參數不對 | 改指令 |
-| 3 | Gemini 沒安裝、沒開著、缺少權限，或還沒執行 `init` | 還沒 `init` 或固定對話找不到：在背景執行 `gemcue init --when-idle`。`reason` 是 `history_off`：請使用者自己在 Gemini 側欄打開 Gemini 記錄，不要替他開。`reason` 是 `sandboxed`：你的沙盒擋住了 gemcue，先問使用者能不能在沙盒外執行同一個指令。`reason` 是 `no_spare_chat`：固定對話都分出去了，照 `error` 做。其他照訊息請使用者處理 |
+| 3 | Gemini 沒安裝、沒開著、缺少權限，或還沒執行 `init` | 還沒 `init` 或固定對話找不到：在背景執行 `gemcue init --when-idle`。`reason` 是 `history_off`：請使用者自己在 Gemini 側欄打開 Gemini 記錄，不要替他開。`reason` 是 `gemini_needs_user`：Gemini 停在說明、通知或登入畫面，請使用者打開 Gemini 處理後再送，不要一直重試。`reason` 是 `sandboxed`：你的沙盒擋住了 gemcue，先問使用者能不能在沙盒外執行同一個指令。`reason` 是 `no_spare_chat`：固定對話都分出去了，照 `error` 做。其他照訊息請使用者處理 |
 | 4 | Gemini 停下來等回答 | 先問使用者。有 `asking`：把框裡的文字告訴使用者，照他的決定執行 `gemcue wait --job 件號 --answer allow`（或 `deny`）。沒有的話讀 `reply` 最後幾行，問過使用者後用 `-c --job 件號 -p "回答"` 接續 |
 | 5 | 這個帳號沒有那個模型、思考程度或模式 | 拿掉 `--model`、`--effort` 重送；使用者指定的才回頭告訴他 |
 | 6 | 排隊超過 `--queue` 秒還輪不到：使用者一直在用 Gemini，或固定對話都在忙；`reason` 是 `locked` 表示螢幕鎖定超過 `--lock-wait` 秒 | 這一件沒有送出。照訊息處理，晚點再送 |

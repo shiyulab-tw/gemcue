@@ -2,6 +2,15 @@
 
 All notable changes to gemcue are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.11]
+
+### Fixed
+
+- When Gemini is stuck on a screen that needs your attention, such as a Google notice or a subscription message, gemcue now says so. It used to report that Gemini was slow, so AI agents kept retrying the job. It could also report that the account has no Task mode, which setup remembered, or that the reserved chats were gone, and running `gemcue init` then created them all again. Sending now stops with exit code 3 and the reason `gemini_needs_user`. If setup told you that your account has no Task mode even though it does, run `gemcue init` again.
+- `gemcue doctor` also notes when Gemini is not showing its input box.
+- When an image cannot be saved because a file with the same name already exists, gemcue now reports that regardless of your macOS language. Outside English and Traditional Chinese it used to report that the save panel did not close. Existing files were never replaced.
+- If the save panel is closed before Save is clicked, for example while macOS is asking for access to the folder, gemcue reports that the image was not saved instead of a missing file.
+
 ## [0.1.10]
 
 ### Fixed

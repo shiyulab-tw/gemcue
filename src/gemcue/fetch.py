@@ -16,8 +16,8 @@ CARD = core.CARD
 EDIT = ("編輯圖片", "Edit image")
 DOWNLOAD = ("下載", "Download")
 DELETE = ("刪除", "移除", "垃圾桶", "delete", "remove", "trash", "削除", "ゴミ箱")
-REPLACE = ("取代", "Replace", "置き換える")
-CANCEL = ("取消", "Cancel", "キャンセル")
+WORDS = {"Replace": {"取代", "Replace", "置き換え"}, "Cancel": {"取消", "Cancel", "キャンセル"}}
+PANEL_TEXT = Path("/System/Library/Frameworks/AppKit.framework/Resources/SavePanel.loctable")
 MORE = "kROBEditorOverflowMenuButtonAXID"
 WHERE_POPUP = "where popup"
 SETTLE = 2.5
@@ -121,6 +121,22 @@ def folders(home=None):
     return {**{name: home / d for name, d in folder_names().items()}, **{shown_name(home / d): home / d for d in WHERE}}
 
 
+def missing(early, where, stem):
+    if early:
+        return DeskError(T("還沒按「儲存」，存檔視窗就關了，圖片沒有存。再執行一次同一個指令就會存", "The save panel was closed before Save was clicked, so the image was not saved. Run the same command again",
+                       "「保存」を押す前に保存ダイアログが閉じられたため、画像は保存されていません。同じコマンドをもう一度実行してください"))
+    return DeskError(T(f"存檔視窗關了，卻在 {where} 找不到 {stem}", f"The save panel closed, but {stem} is not in {where}", f"保存ダイアログは閉じましたが、{where} に {stem} が見つかりません"))
+
+
+@lru_cache(maxsize=2)
+def panel_words(key):
+    try:
+        table = plistlib.loads(PANEL_TEXT.read_bytes())
+        return WORDS[key] | {t[key] for t in table.values() if isinstance(t, dict) and isinstance(t.get(key), str)}
+    except (OSError, ValueError):
+        return WORDS[key]
+
+
 def readable(where, name, say, limit):
     from threading import Thread
     got = []
@@ -188,6 +204,7 @@ def move(src, dest, stem):
 
 
 class Grab:
+    early = False
     pressed = None
     saving = None
     ask = ASK
@@ -414,8 +431,8 @@ class Grab:
             raise DeskError(T(f"macOS 不允許「{app}」讀取「{folder}」，圖片還沒存。請使用者到「系統設定 > 隱私權與安全性 > 檔案與檔案夾」，在「{app}」底下打開「{folder}」，再執行一次",
                               f"macOS does not allow \"{app}\" to read \"{folder}\", so the image has not been saved. Ask the user to turn on \"{folder}\" under \"{app}\" in System Settings > Privacy & Security > Files & Folders, then run the same command again",
                               f"macOS が「{app}」に「{folder}」の読み取りを許可していないため、画像はまだ保存していません。ユーザーに「システム設定」>「プライバシーとセキュリティ」>「ファイルとフォルダ」で「{app}」の「{folder}」をオンにしてもらってから、同じコマンドをもう一度実行してください"))
-        self.saving = (to, name)
-        replacing = lambda p: ui.find(p, lambda e: ui.role(e) == "AXButton" and ui.label(e) in REPLACE, limit=1)
+        self.saving, self.early = (to, name), False
+        replacing = lambda p: ui.find(p, lambda e: ui.role(e) == "AXButton" and ui.label(e) in panel_words("Replace"), limit=1)
         pressed, bad = 0, None
         for _ in range(3):
             time.sleep(0.6)
@@ -432,7 +449,7 @@ class Grab:
             while time.monotonic() < end:
                 p = self.panel()
                 if p is None:
-                    self.mine, self.pressed = False, None
+                    self.mine, self.pressed, self.early = False, None, not pressed
                     return to, name
                 if replacing(p):
                     if pressed > 1:
@@ -467,7 +484,7 @@ class Grab:
             if p is None:
                 self.mine, self.pressed = False, None
             if p is not None and self.mine:
-                for b in ui.find(p, lambda e: ui.ident(e) == "CancelButton" or ui.role(e) == "AXButton" and ui.label(e) in CANCEL):
+                for b in ui.find(p, lambda e: ui.ident(e) == "CancelButton" or ui.role(e) == "AXButton" and ui.label(e) in panel_words("Cancel")):
                     ui.press(b, T("取消", "Cancel", "キャンセル"))
                     time.sleep(0.6)
                     if self.panel() is None:
@@ -644,7 +661,7 @@ def fetch(jid=None, dest=None, queue=600, log=lambda m: None, grab=Grab, idle=No
                 f = settled(stem, t0, where, timeout)
                 if f is None:
                     g.saving = None
-                    raise DeskError(T(f"存檔視窗關了，卻在 {where} 找不到 {stem}", f"The save panel closed, but {stem} is not in {where}", f"保存ダイアログは閉じましたが、{where} に {stem} が見つかりません"))
+                    raise missing(g.early, where, stem)
                 h = digest(f)
                 if h in hashes:
                     f.unlink(missing_ok=True)

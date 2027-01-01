@@ -80,6 +80,10 @@ class HistoryOff(NotReady):
     reason = "history_off"
 
 
+class NeedsUser(NotReady):
+    reason = "gemini_needs_user"
+
+
 class NoSpare(NotReady):
     reason = "no_spare_chat"
 

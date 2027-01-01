@@ -10,6 +10,7 @@ from gemcue import __version__
 from gemcue.words import pieces
 
 REPO = "https://github.com/shiyulab-tw/gemcue"
+VIDEO = "https://gemcue.shiyulab.com/"
 GET = f"uv tool install git+{REPO}@v{__version__}"
 SITE = "https://shiyulab-tw.github.io/gemcue/"
 DEFAULT = "gemcue config default --mode chat --model strongest --effort medium"
@@ -263,7 +264,7 @@ def page(lang, base, readme):
 <section class="intro">
 <div><h2>{words(v_h, lang)}</h2><p class="lead muted">{md(v_p, lang)}</p>
 <dl class="jobs">{"".join(f'<div><dt>{words(a, lang)}</dt><dd class="muted">{md(b, lang)}</dd></div>' for a, b in v_list)}</dl><p class="note muted">{md(v_note, lang)}</p></div>
-<video src="{up}intro-{lang[:2]}.mp4" poster="{up}intro-{lang[:2]}.jpg" width="1080" height="1920" controls playsinline preload="none" aria-label="{html.escape(v_alt)}"></video>
+<video src="{VIDEO}intro-{lang[:2]}.mp4" poster="{VIDEO}intro-{lang[:2]}.jpg" width="1080" height="1920" controls playsinline preload="none" aria-label="{html.escape(v_alt)}"></video>
 </section>
 <section>
 <h2>{words(f_h, lang)}</h2>

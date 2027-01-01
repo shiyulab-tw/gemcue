@@ -2203,7 +2203,7 @@ class PressReportsFailure(unittest.TestCase):
 
 
 class DoctorVersion(unittest.TestCase):
-    def run_(self, version):
+    def run_(self, version, box=True):
         import plistlib
         with tempfile.TemporaryDirectory() as d:
             app = Path(d) / "Gemini.app"
@@ -2211,7 +2211,7 @@ class DoctorVersion(unittest.TestCase):
             (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleShortVersionString": version}))
             with mock.patch.object(ax, "app_path", return_value=app), mock.patch.object(ax, "running", return_value=True), \
                     mock.patch.object(ax, "trusted", return_value=True), mock.patch.object(ax, "responding", return_value=True), mock.patch.object(ax, "host_app", return_value="x"), \
-                    mock.patch.object(ax, "screen_locked", return_value=False), mock.patch.object(core, "slots", return_value={}):
+                    mock.patch.object(ax, "screen_locked", return_value=False), mock.patch.object(core, "slots", return_value={}), mock.patch.object(core, "input_box", return_value=box):
                 got = []
                 for argv in (["--json"], []):
                     with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
@@ -2226,6 +2226,133 @@ class DoctorVersion(unittest.TestCase):
         self.assertFalse(r["gemini_tested"])
         self.assertEqual((r["status"], r["code"]), ("ok", 0))
         self.assertIn(ax.TESTED[-1], text)
+
+    def test_missing_input_box_is_a_note(self):
+        for box, noted in ((False, True), (True, False), (None, False)):
+            r, text = self.run_(ax.TESTED[-1] + ".5.1849", box)
+            self.assertEqual((r["code"], r.get("input_box"), "沒有顯示輸入框" in text), (0, box, noted))
+
+
+class NeedsUserPage(unittest.TestCase):
+    def ui(self, box=False, error=None):
+        ui = mock.MagicMock()
+        ui.by_id.return_value = None
+        ui.first.side_effect = lambda *a, **k: mock.sentinel.box if box else None
+        ui.button.side_effect = lambda n: mock.sentinel.new if "new" in n else None
+
+        def wait(fn, *a, **k):
+            if error:
+                raise error
+            if got := fn():
+                return got
+            raise DeskError("等不到")
+        ui.wait.side_effect = wait
+        return ui
+
+    def names(self):
+        return mock.patch.object(core, "names", lambda *k: {"new"} if k[0] == "SIDEBAR_NEW_CHAT_TITLE" else {"history"})
+
+    def stops(self, call, ui):
+        with self.assertRaises(errors.NeedsUser) as e:
+            call(ui)
+        self.assertEqual((e.exception.code, e.exception.reason, e.exception.sent), (3, "gemini_needs_user", False))
+
+    def test_new_chat_is_not_called_unsupported(self):
+        for task in (True, False):
+            with self.names(), mock.patch.object(core, "_hands_off"), mock.patch.object(core.time, "sleep"):
+                self.stops(lambda ui: core.open_composer(ui, task), self.ui())
+                ui = self.ui()
+                ui.button.side_effect = lambda n: None
+                self.stops(lambda ui: core.open_composer(ui, task), ui)
+        with self.names(), mock.patch.object(core, "_hands_off"), mock.patch.object(core.time, "sleep"):
+            with self.assertRaises(errors.Unavailable):
+                core.open_composer(self.ui(box=True), True)
+
+    def test_model_menu_is_not_called_slow(self):
+        for had in (True, False):
+            with mock.patch.object(core, "_had_choice", return_value=had), mock.patch.object(core, "_still_none", side_effect=AssertionError("不能記成沒得選")):
+                self.stops(lambda ui: core._choose(ui, "strongest", None, {}), self.ui())
+        with mock.patch.object(core, "_had_choice", return_value=True), mock.patch.object(core, "_still_none", return_value=False):
+            with self.assertRaises(errors.Busy):
+                core._choose(self.ui(box=True), "strongest", None, {})
+
+    def slow(self, button, late):
+        ui, waits = self.ui(), []
+        ui.first.side_effect = lambda *a, **k: mock.sentinel.box if len(waits) > 1 else None
+        ui.by_id.side_effect = lambda i: mock.sentinel.button if late and i == button and len(waits) > 1 else None
+
+        def wait(fn, *a, **k):
+            waits.append(a)
+            if got := fn():
+                return got
+            raise DeskError("等不到")
+        ui.wait.side_effect = wait
+        return ui
+
+    def test_slow_page_is_looked_at_again(self):
+        with self.names(), mock.patch.object(core, "_hands_off"), mock.patch.object(core.time, "sleep"):
+            for task, want in ((True, "chat-input-mode-assign"), (False, "chat-input-mode-ask")):
+                ui = self.slow(want, True)
+                core.open_composer(ui, task)
+                self.assertEqual(ui.press.call_args_list[-1].args[0], mock.sentinel.button)
+            with self.assertRaises(errors.Unavailable):
+                core.open_composer(self.slow("chat-input-mode-assign", False), True)
+        with mock.patch.object(core, "_had_choice", return_value=False), mock.patch.object(core, "_seen_again") as seen, mock.patch.object(core, "select_model", return_value="x"):
+            core._choose(self.slow("tab_stop_model_selector", True), "strongest", None, {})
+            seen.assert_called_once_with(core.MENU)
+
+    def test_reserved_chats_are_not_called_deleted(self):
+        slot = {"stage": "/s", "chat": "sidebar.conversation.1", "owner": "me"}
+        for box, side, error in ((False, None, errors.NeedsUser), (False, "late", errors.Busy), (True, None, errors.NotReady), (False, "list", errors.NotReady)):
+            ui, waits = self.ui(box=box), []
+            if side == "late":
+                ui.first.side_effect = lambda *a, **k: mock.sentinel.box if waits else None
+                wait = ui.wait.side_effect
+                ui.wait.side_effect = lambda *a, **k: (waits.append(1), wait(*a, **k))[1]
+            with mock.patch.object(core, "_owner", return_value="me"), mock.patch.object(core, "_free_slots", return_value=[("slot-1", slot)]), \
+                    mock.patch.object(core, "_find_row", return_value=None), mock.patch.object(core, "_side", return_value=(side if side == "list" else None, None)):
+                with self.assertRaises(error) as e:
+                    core._take_slot(ui, {"cwd": "/p"})
+            self.assertEqual("找不到了" in str(e.exception), error is errors.NotReady, side)
+
+    def test_init_does_not_rebuild_chats_it_cannot_see(self):
+        made = []
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(core, "STATE", Path(d)), mock.patch.object(core, "UI", lambda: self.ui()), mock.patch.object(core.files, "prepare"), \
+                mock.patch.object(core, "slots", return_value={"slot-1": {"stage": "/s", "chat": "c", "jobs": 0, "job": None}}), mock.patch.object(core, "_side", return_value=(None, None)), \
+                mock.patch.object(core, "_find_row", return_value=None), mock.patch.object(core, "_make_slots", side_effect=lambda *a, **k: made.append(1)), mock.patch.object(core, "_signed_in"), mock.patch.object(core, "_note_choice"):
+            with self.assertRaises(errors.NeedsUser):
+                core._init_once(1, lambda m: None, 10, False, None, set())
+        self.assertEqual(made, [])
+
+    def test_sent_job_is_not_closed_on_such_a_page(self):
+        for side, error in ((None, errors.Busy), ("list", errors.ChatUnknown)):
+            st = {"id": "a1", "chat": "", "pending": True, "head": "x"}
+            with mock.patch.object(core, "_here", return_value=False), mock.patch.object(core, "_side", return_value=(side, None)), mock.patch.object(core, "save_job"):
+                with self.assertRaises(error):
+                    core._go(self.ui(), st)
+            self.assertEqual((st["pending"], bool(st.get("lost"))), (side is None, side is not None))
+
+    def test_closed_or_silent_app_is_not_a_missing_button(self):
+        for error in (errors.NotRunning("關了"), errors.NotResponding("不回應"), errors.Locked("鎖屏")):
+            with self.assertRaises(type(error)):
+                core._look(self.ui(error=error), lambda: None, 1, "按鈕")
+
+    def test_nothing_is_filled_or_pressed(self):
+        ui = self.ui()
+        with mock.patch.object(core, "_mark_draft") as mark:
+            self.stops(lambda ui: core.submit(ui, "內容"), ui)
+        self.assertEqual((ui.set.call_count, ui.press.call_count, mark.call_count), (0, 0, 0))
+
+    def test_locked_screen_still_waits(self):
+        with self.assertRaises(errors.Locked):
+            core._need_box(self.ui(error=errors.Locked("鎖屏")))
+
+    def test_agents_are_told_what_to_do(self):
+        from gemcue import mcp
+        self.assertNotIn("gemcue_doctor", mcp._next("gemcue_send", 3, {"reason": "gemini_needs_user"}))
+        for name in ("guide", "AGENTS"):
+            for lang in ("", ".en", ".ja"):
+                self.assertIn("gemini_needs_user", (Path(core.__file__).parent / f"{name}{lang}.md").read_text(encoding="utf-8"), name + lang)
 
 
 class Mcp(unittest.TestCase):
@@ -5377,14 +5504,14 @@ class FetchScreen(unittest.TestCase):
 
     def test_saved_slowly_is_not_a_name_conflict(self):
         F, home = self.F, Path("/h")
-        for asks_after, fine in ((2, True), (1, False)):
+        for asks_after, fine, word in ((2, True, "取代"), (1, False, "取代"), (1, False, "置き換え"), (1, False, "Ersetzen"), (1, False, "替换")):
             clk, pressed = [0.0], []
             g = F.Grab.__new__(F.Grab)
             g.ui, g.say = self.UI(False), lambda m: None
             g.direct, g.straight = lambda card: "下載", lambda card, action: g.panel()
             def panel():
                 kids = [{"id": F.WHERE_POPUP, "AXValue": F.shown_name(home / "Downloads")}, {"id": "saveAsNameTextField", "AXValue": "a.png"}, {"id": "OKButton", "do": lambda: pressed.append(1)}]
-                return {"kids": kids + [{"r": "AXButton", "l": "取代", "do": lambda: self.fail("不能按取代")}] * (len(pressed) >= asks_after)}
+                return {"kids": kids + [{"r": "AXButton", "l": word, "do": lambda: self.fail("不能按取代")}] * (len(pressed) >= asks_after)}
             g.panel, g.mine = panel, True
             with mock.patch.object(F.time, "monotonic", lambda: clk[0]), mock.patch.object(F.time, "sleep", lambda s: clk.__setitem__(0, clk[0] + s)):
                 try:
@@ -5392,6 +5519,26 @@ class FetchScreen(unittest.TestCase):
                 except DeskError as e:
                     out = e
             self.assertEqual((out == (home / "Downloads", "gemcue-x"), len(pressed), g.mine), (fine, asks_after, True))
+            self.assertTrue(fine or "同名" in str(out), word)
+
+    def test_panel_words_cover_every_language(self):
+        for key, words in (("Replace", ("取代", "Replace", "置き換え", "Remplacer")), ("Cancel", ("取消", "Cancel", "キャンセル", "Abbrechen"))):
+            self.assertLessEqual(set(words), self.F.panel_words(key))
+        self.assertFalse(self.F.panel_words("Replace") & self.F.panel_words("Cancel"))
+        with mock.patch.object(self.F, "PANEL_TEXT", Path("/nope")):
+            self.assertEqual(self.F.panel_words.__wrapped__("Replace"), self.F.WORDS["Replace"])
+
+    def test_panel_closed_by_the_user_before_saving(self):
+        F, home = self.F, Path("/h")
+        g = F.Grab.__new__(F.Grab)
+        g.ui, g.say, open_ = self.UI(False), lambda m: None, [1]
+        g.panel = lambda: {"kids": [{"id": F.WHERE_POPUP, "AXValue": F.shown_name(home / "Downloads")}, {"id": "saveAsNameTextField", "AXValue": "a.png"}, {"id": "OKButton", "do": lambda: self.fail("視窗已經關了")}]} if open_ else None
+        g.direct, g.straight = lambda card: "下載", lambda card, action: g.panel()
+        with mock.patch.object(F.time, "sleep"), mock.patch.object(F, "readable", side_effect=lambda *a: not open_.clear()):
+            g.save({}, "gemcue-x", home=home)
+        self.assertTrue(g.early)
+        self.assertIn("還沒按「儲存」", str(F.missing(g.early, home, "x")))
+        self.assertIn("找不到", str(F.missing(False, home, "x")))
 
     def test_panel_closing_during_the_press_is_not_an_error(self):
         F, home, left = self.F, Path("/h"), [1]
