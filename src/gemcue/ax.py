@@ -3,13 +3,14 @@ import plistlib
 import re
 import subprocess
 import time
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from functools import lru_cache
 from pathlib import Path
 
 from .errors import DeskError, Locked, NotReady, NotResponding, NotRunning, T
 
 BUNDLE = "com.google.GeminiMacOS"
+CHAT_FILES = True
 TESTED = ("1.159",)
 
 
@@ -401,6 +402,14 @@ class UI:
               self.find(e, lambda x: self.role(x) in ("AXStaticText", "AXTextField")))
         return [v for v in vs if isinstance(v, str) and v]
 
+    def menu_item(self, titles):
+        for top in self.attr(self.attr(self.app, "AXMenuBar"), "AXChildren") or []:
+            for menu in self.attr(top, "AXChildren") or []:
+                for i in self.attr(menu, "AXChildren") or []:
+                    if (self.attr(i, "AXTitle") or "") in titles:
+                        return i
+        return None
+
     def press(self, e, what, quick=False):
         with (short_wait(self.A, e) if quick else nullcontext()):
             err = self.A.AXUIElementPerformAction(e, "AXPress")
@@ -443,6 +452,68 @@ class UI:
                 pass
         if was != BUNDLE:
             _step_back()
+
+
+def _above():
+    import Quartz as Q
+    mine = {a.processIdentifier() for a in running()}
+    ws = [(w["kCGWindowNumber"], w["kCGWindowOwnerPID"], tuple(w["kCGWindowBounds"][k] for k in ("X", "Y", "Width", "Height")))
+          for w in Q.CGWindowListCopyWindowInfo(Q.kCGWindowListOptionOnScreenOnly | Q.kCGWindowListExcludeDesktopElements, 0) or []
+          if not w.get("kCGWindowLayer") and w.get("kCGWindowAlpha", 1)]
+    main = max((w for w in ws if w[1] in mine), key=lambda w: w[2][2] * w[2][3], default=None)
+    return [w for w in ws[:ws.index(main)] if w[1] not in mine] if main else []
+
+
+def _put_back(A, before):
+    if not before or not {n for n, _, _ in before} - {n for n, _, _ in _above()}:
+        return
+    from AppKit import NSWorkspace
+    app = NSWorkspace.sharedWorkspace().frontmostApplication()
+    front = app.processIdentifier() if app else 0
+    if front in {a.processIdentifier() for a in running()}:
+        return
+
+    def near(w, box):
+        p, z = (A.AXUIElementCopyAttributeValue(w, k, None)[1] for k in ("AXPosition", "AXSize"))
+        if p is None or z is None:
+            return False
+        p, z = A.AXValueGetValue(p, A.kAXValueCGPointType, None)[1], A.AXValueGetValue(z, A.kAXValueCGSizeType, None)[1]
+        return all(abs(m - n) < 3 for m, n in zip((p.x, p.y, z.width, z.height), box))
+    done = []
+
+    def up(wins):
+        for _, pid, box in reversed(wins):
+            app = A.AXUIElementCreateApplication(pid)
+            if limit := getattr(A, "AXUIElementSetMessagingTimeout", None):
+                limit(app, 0.5)
+            for w in reversed(A.AXUIElementCopyAttributeValue(app, "AXWindows", None)[1] or ()):
+                if w not in done and near(w, box):
+                    A.AXUIElementPerformAction(w, "AXRaise")
+                    done.append(w)
+                    break
+    first = [w for w in before if w[1] == front]
+    up(first)
+    for _ in range(10):
+        if {n for n, _, _ in first} <= {n for n, _, _ in _above()}:
+            break
+        time.sleep(0.05)
+    up([w for w in before if w[1] != front])
+
+
+@contextmanager
+def keep_below(A):
+    try:
+        before = _above()
+    except Exception:
+        before = []
+
+    def back():
+        with suppress(Exception):
+            _put_back(A, before)
+    try:
+        yield back
+    finally:
+        back()
 
 
 @contextmanager

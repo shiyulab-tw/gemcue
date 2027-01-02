@@ -15,7 +15,7 @@ One command hands work to the Gemini desktop app on this Mac, waits for it to fi
 | Image generation | `--folder FOLDER` (same) | Exit code 7. The images stay in the Gemini chat; save them as files with `gemcue fetch ID` |
 
 - Text only can use Chat or Task mode, decided as in the next section; Chat mode opens a new chat every time.
-- With `--folder`, or `--file` pointing at images, audio, video or PDF, Task mode is used. It needs `init` to have been run once; see the next section.
+- With `--folder`, or `--file` pointing at images, audio, video or PDF, Task mode is used. It needs `init` to have been run once; see the next section. To attach images in Chat mode, or to choose the thinking level for images, add `--mode chat`; that does not need `init`.
 - In Task mode, say in the prompt what file name to save the result as, for example "save the result as security.md".
 - Chat mode only brings back the reply text; files Gemini says it saved cannot be fetched. Ask it to "write the full content in the reply, do not save a file", or use `--folder` when you need files.
 - Images from Gemini's image generation stay in the chat; its file tool can only write text, so no images reach the folder. Do not ask it to save them again or draw them with code; save them as files with `gemcue fetch ID`. When one reply generates several images, Gemini merges them into one card and the tool can only get the first; to get each one, generate one image per reply and continue with `-c` for the next.
@@ -27,7 +27,7 @@ One command hands work to the Gemini desktop app on this Mac, waits for it to fi
 - Before sending, three things must be settled: Task or Chat mode, which model, and which thinking level (Chat mode only).
 - Order: given this time (`--mode`, `--model`, `--effort`) > the project's `.gemcue.toml` > the `--for` job type > the machine default (`gemcue config default`). `--for` sets the model and thinking level only, never the mode.
 - If nothing settles them, the tool exits with 2 and refuses the job. Ask the user then; do not pick one yourself and resend.
-- `--folder`, or `--file` with images, media or PDF, always means Task mode. Plain text with `--mode task` uses Task mode too, and Gemini's reply is still printed to standard output.
+- `--folder` always means Task mode. `--file` with images, media or PDF also uses Task mode. Add `--mode chat` to attach images in Chat mode instead: PNG, JPEG, WebP, HEIC, GIF or BMP, up to 10 at a time; `--effort` applies, and a follow-up with `-c` can attach more. PDFs, audio and video cannot be attached in Chat mode. Attaching images in Chat mode brings Gemini's window to the top for about a second before it goes back, shows the file picker for a few seconds and briefly borrows the keyboard (gemcue waits for the user to stop typing first). Unless the user specifies Chat mode or a thinking level, send images in Task mode, which shows no window. With more than one image, `sent_files` in the result lists them in the order Gemini sees. Plain text with `--mode task` uses Task mode too, and Gemini's reply is still printed to standard output.
 - Before sending, each job prints one line "This job uses: ..." with the actual mode, model, thinking level and where the settings came from; JSON has `mode`, `model`, `effort` and `settings_from`. Report them to the user as they are.
 - When the user says "always use Task mode with the whole folder for this project", write `.gemcue.toml` at the project root; jobs sent from subfolders find it too:
 

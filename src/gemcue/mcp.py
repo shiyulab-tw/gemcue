@@ -157,8 +157,8 @@ def _next(tool, code, res):
         return T("這不是答案。換一個 model 或改用 mode task 再送一次；會多用一次額度，使用者沒交代就先問他", "This is not an answer. Send it again with another model or with mode task; it uses more quota, so check with the user unless they already said to",
                  "これは回答ではありません。別の model か mode task でもう一度送ってください。利用枠をもう一度使うため、ユーザーの指示がなければ先に確認してください")
     if res.get("reason") == "no_spare_chat":
-        return T("純文字就改用 mode chat 再送，文字檔的內容寫進 prompt 或放進 files；要附資料夾、圖片、影音或 PDF，先問使用者要不要多建一個固定對話（指令在 error）", "For text only, send again with mode chat and put the text in prompt or the text file in files; to attach a folder, images, audio, video or PDFs, ask the user whether to add a reserved chat (command in error)",
-                 "テキストだけなら mode chat でもう一度送り、内容は prompt に書くか、テキストファイルを files に指定してください。フォルダ・画像・音声・動画・PDF を添付する場合は、専用チャットを追加してよいか先にユーザーに確認してください（コマンドは error にあります）")
+        return T("純文字或圖片就改用 mode chat 再送，文字檔的內容寫進 prompt 或放進 files；要附資料夾、影音或 PDF，先問使用者要不要多建一個固定對話（指令在 error）", "For text or images, send again with mode chat and put the text in prompt or the text file in files; to attach a folder, audio, video or PDFs, ask the user whether to add a reserved chat (command in error)",
+                 "テキストか画像なら mode chat でもう一度送り、テキストは prompt に書くか、テキストファイルを files に指定してください。フォルダ・音声・動画・PDF を添付する場合は、専用チャットを追加してよいか先にユーザーに確認してください（コマンドは error にあります）")
     if code == 3:
         return T("呼叫 gemcue_doctor，把步驟轉告使用者" if tool != "gemcue_doctor" else "把列出的步驟轉告使用者，做完再試", "Call gemcue_doctor and pass its steps to the user" if tool != "gemcue_doctor" else "Pass the listed steps to the user, then try again",
                  "gemcue_doctor を呼び出し、手順をユーザーに伝えてください" if tool != "gemcue_doctor" else "表示された手順をユーザーに伝え、終わってからもう一度試してください")

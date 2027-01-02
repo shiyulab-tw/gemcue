@@ -10,6 +10,7 @@ from pathlib import Path
 from .errors import DeskError, UsageError, T
 
 DONE = "GEMCUE_DONE.md"
+CHAT = "chat"
 ROOT = Path.home() / "Gemcue"
 
 

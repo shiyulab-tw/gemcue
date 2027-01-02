@@ -548,6 +548,7 @@ class Pick(unittest.TestCase):
             on, pressed, spent, opened = [now], [], {}, []
             opts = {x: mock.Mock(text=x) for x in ("低", "中等", "高")}
             ui = mock.MagicMock()
+            ui.menu_item = None
             ui.label.side_effect = lambda b: b.text
             ui.attr.side_effect = lambda b, _: b.text.endswith(on[0].split()[0]) or b.text == on[0].split()[-1]
             def press(b, *a, **k):
@@ -729,8 +730,27 @@ class Pick(unittest.TestCase):
         s = Path("/Users/x/Gemcue")
         self.assertTrue(core.names_path("要允許存取「\u2068/Users/x/Gemcue\u2069」中的檔案嗎？", s))
         self.assertTrue(core.names_path("/Users/x/Gemcue\nBy allowing", s))
+        for near in ("/Users/x/Gemcue 副本", "/Users/x/Gemcue - 複製", "/Users/x/Gemcue(1)", "/Users/x/Gemcue副本", "/Users/x/Gemcue/別處", "/private/Users/x/Gemcue"):
+            self.assertFalse(core.names_path(f"要允許存取「\u2068{near}\u2069」中的檔案嗎？", s), near)
+        self.assertTrue(core.names_path("\u2068Gemini\u2069 要存取「\u2068\u200e/Users/x/Gemcue\u2069」", s))
+        self.assertFalse(core.names_path("要存取「\u2068/Users/x/Gemcue\u2069」與 /Users/x/Documents", s))
+        self.assertFalse(core.names_path("要存取「/Volumes/Backup/Users/x/Gemcue」", s))
+        for more in ("與「/Users/x/Documents」", "與/Users/x/Documents", " and /Volumes/USB", "、~/Desktop", " and /data"):
+            self.assertFalse(core.names_path(f"要允許 Gemini 存取「/Users/x/Gemcue」{more}嗎？", s), more)
+        self.assertTrue(core.names_path("要允許 Gemini 存取「/Users/x/Gemcue」中的檔案和/或資料夾嗎？ Learn more: https://support.google.com/gemini", s))
+        self.assertTrue(core.names_path("\u2068Gemini\u2069 要存取「/Users/x/Gemcue」", s))
+        self.assertFalse(core.names_path("要允許存取「\u2068/Users/x/Gemcue\u2069」與「\u2068/Users/x/Documents\u2069」嗎？", s))
         for bad in ("/Users/x/Gemcue2", "/Users/x/Gemcue/../Documents", "/Users/x", "/Users/x/Gemcue.app"):
             self.assertFalse(core.names_path(bad, s))
+        with tempfile.TemporaryDirectory() as t:
+            s, near = Path(t) / "slot-1", [Path(t) / n for n in ("slot-1 副本", "slot-1 - 複製", "slot-1(1)", "slot-10")]
+            for d in (s, *near):
+                d.mkdir()
+            self.assertTrue(core.names_path(f"要允許 Gemini 存取「{s}」中的檔案嗎？ 允許後…", s))
+            self.assertTrue(core.names_path(f"Allow Gemini to access files in {s}?", s))
+            for d in near:
+                self.assertFalse(core.names_path(f"要允許 Gemini 存取「{d}」中的檔案嗎？ 允許後…", s), d)
+                self.assertFalse(core.names_path(f"Allow Gemini to access files in {d}?", s), d)
 
 
 class Jobs(unittest.TestCase):
@@ -765,6 +785,7 @@ class Jobs(unittest.TestCase):
         for v in core.slots().values():
             Path(v["stage"]).mkdir(exist_ok=True)
         ui, built, n, now = mock.Mock(), [], {"guard": 0}, [1_000_000.0]
+        checks = self.checks = []
         ui.take_front.side_effect = DeskError("到不了前面") if front_fails else None
         ui.give_back.side_effect = on_give_back
         def guard(idle, t0):
@@ -776,7 +797,7 @@ class Jobs(unittest.TestCase):
                     scr["locked"] = True
                     raise core.Locked("螢幕鎖定中")
             return check
-        with mock.patch.object(core, "UI", return_value=ui), mock.patch.object(core, "_row", lambda *_: True), \
+        with mock.patch.object(core, "UI", return_value=ui), mock.patch.object(core, "_row", lambda *_: True), mock.patch.object(core, "_show_side", return_value=True), mock.patch.object(core.upload, "ready", lambda ui, ours=False: checks.append(len(built))), \
                 mock.patch.object(core, "_draft", return_value=None), mock.patch.object(core, "open_composer"), \
                 mock.patch.object(core, "_rows", return_value=[]), mock.patch.object(core, "_to_top"), \
                 mock.patch.object(core, "attach"), mock.patch.object(core, "submit", lambda _ui, p, at_desk=False, track=None: built.append(p)), \
@@ -801,6 +822,10 @@ class Jobs(unittest.TestCase):
         now = core.slots()
         self.assertEqual([now[f"slot-{i}"]["chat"] for i in (1, 2, 3)], ["c-slot-1", "new-1", "c-slot-3"])
         self.assertFalse(now["slot-2"].get("retired") or now["slot-2"].get("owner"))
+
+    def test_init_looks_for_the_users_attachments_first(self):
+        self.assertEqual(len(self.idle_init()), 3)
+        self.assertEqual(self.checks, [0, 1, 2])
 
     def test_idle_init_gives_up_after_three_screen_failures(self):
         with self.assertRaises(DeskError) as e:
@@ -1555,6 +1580,742 @@ class Refusals(unittest.TestCase):
         self.assertIn("task", mcp._next("gemcue_send", 8, {"status": "refused", "job": "a", "sent": True}))
 
 
+class ModelFromTheMenuBar(unittest.TestCase):
+    CHAT = ["自動", "Helium", "Helium 中等", "Helium 高", "Neon", "Neon 中等", "Neon 高"]
+
+    def setUp(self):
+        self.t = tempfile.TemporaryDirectory()
+        self.addCleanup(self.t.cleanup)
+        self.now = [1_000_000.0]
+        for p in (mock.patch.object(core, "STATE", Path(self.t.name) / "state"), mock.patch.object(core.time, "sleep", lambda s: self.now.__setitem__(0, self.now[0] + s)), mock.patch.object(core.time, "time", lambda: self.now[0]),
+                  mock.patch.object(core, "names", lambda k, *a: {k}), mock.patch.object(core, "_current", lambda ui: ui.ring[ui.at]), mock.patch.object(core, "_selector", lambda ui: "鈕"),
+                  mock.patch.object(core, "_open_menu", side_effect=AssertionError("開了選單"))):
+            p.start()
+            self.addCleanup(p.stop)
+        core._save("models.json", {"Helium": True, "Neon": True})
+        core._save("efforts.json", {"medium": "中等", "high": "高"})
+        core._save("tops.json", {"chat strongest": "Neon", "task strongest": "Neon", "chat fastest": "Helium"})
+
+    class UI:
+        def __init__(self, ring, at, moves=True):
+            self.ring, self.at, self.moves, self.did, self.busy = ring, ring.index(at), moves, [], False
+
+        def menu_item(self, titles): return {"MENU_NEXT_MODEL": 1, "MENU_PREVIOUS_MODEL": -1}[next(iter(titles))]
+        def attr(self, e, name): return True
+        def active(self): return self.busy
+        def fresh(self): pass
+
+        def press(self, step, what):
+            self.did.append(step)
+            self.at = (self.at + step * self.moves) % len(self.ring)
+
+    def choose(self, ui, model, effort, chat=True, **more):
+        core._choose(ui, model, effort, {}, chat=chat, **more)
+        return ui.ring[ui.at]
+
+    def test_goes_round_once_then_takes_the_short_way(self):
+        ui = self.UI(self.CHAT, "自動")
+        self.assertEqual(self.choose(ui, "strongest", "high"), "Neon 高")
+        self.assertEqual(ui.did, [1] * 7 + [-1])
+        self.assertEqual(sorted(core._load("ring.json", {})["chat"]), sorted(self.CHAT))
+        for model, effort, want, did in (("Helium", "low", "Helium", [1, 1]), ("neon", "medium", "Neon 中等", [-1, -1, -1]), (None, "low", "Neon", [-1]), ("fastest", "high", "Helium 高", [-1]), ("Neon", None, "Neon 高", [1, 1, 1])):
+            ui.did.clear()
+            self.assertEqual((self.choose(ui, model, effort), ui.did), (want, did), (model, effort))
+
+    def test_any_starting_point_works(self):
+        for at in self.CHAT:
+            for model, effort, want in (("Neon", "low", "Neon"), ("Helium", "high", "Helium 高"), ("strongest", "medium", "Neon 中等")):
+                core._save("ring.json", {})
+                self.assertEqual(self.choose(self.UI(self.CHAT, at), model, effort), want, (at, want))
+
+    def test_written_level_wins_over_the_position(self):
+        ring = ["自動", "Neon", "Neon 高", "Neon 中等"]
+        ui = self.UI(ring, "自動")
+        self.assertEqual([self.choose(ui, "Neon", e) for e in ("medium", "high", "low")], ["Neon 中等", "Neon 高", "Neon"])
+        self.assertEqual([core._level(True, x) for x in ring], [None, "low", "high", "medium"])
+        core._save("efforts.json", {"high": "高"})
+        self.assertIsNone(core._at(ring[1:], "medium"))
+
+    def test_missing_model_is_looked_for_again_the_next_day(self):
+        core._save("ring.json", {"chat": self.CHAT[:4], "chat at": self.now[0]})
+        ui = self.UI(self.CHAT, "自動")
+        with self.assertRaisesRegex(AssertionError, "開了選單"):
+            self.choose(ui, "Neon", "high")
+        self.assertEqual(ui.did, [])
+        self.now[0] += 90000
+        self.assertEqual(self.choose(ui, "Neon", "high"), "Neon 高")
+
+    def test_task_mode_has_models_only(self):
+        ui = self.UI(["Neon", "Helium"], "Helium")
+        self.assertEqual(self.choose(ui, "strongest", None, chat=False), "Neon")
+        self.assertIsNone(core._level(False, "Neon"))
+        core._save("ring.json", {"chat": self.CHAT})
+        self.assertEqual((core._level(True, "Neon"), core._level(True, "Neon 高"), core._level(True, "自動")), ("low", "high", None))
+
+    def test_other_languages_write_every_level(self):
+        core._save("efforts.json", {"high": "High"})
+        ring = ["Auto", "Helium Low", "Helium Medium", "Helium High", "Neon Low", "Neon Medium", "Neon High"]
+        self.assertEqual(self.choose(self.UI(ring, "Helium High"), "Neon", "low"), "Neon Low")
+
+    def test_changed_order_is_learned_again(self):
+        core._save("ring.json", {"chat": self.CHAT})
+        new = ["自動", "Neon", "Neon 中等", "Neon 高", "Zinc", "Zinc 中等", "Zinc 高"]
+        ui = self.UI(new, "自動")
+        self.assertEqual(self.choose(ui, "Neon", "high"), "Neon 高")
+
+    def test_falls_back_to_the_menu(self):
+        core._save("tops.json", {})
+        with self.assertRaisesRegex(AssertionError, "開了選單"):
+            self.choose(self.UI(["Helium", "Neon"], "Helium"), "strongest", None, chat=False)
+        ui = self.UI(["Neon"], "Neon", moves=False)
+        with self.assertRaisesRegex(AssertionError, "開了選單"):
+            self.choose(ui, "Helium", "high")
+        self.assertEqual(ui.did, [1])
+        with self.assertRaisesRegex(AssertionError, "開了選單"):
+            self.choose(ui, "Helium", "high")
+        self.assertEqual(ui.did, [1])
+        self.now[0] += 90000
+        with self.assertRaisesRegex(AssertionError, "開了選單"):
+            self.choose(ui, "Helium", "high")
+        self.assertEqual(ui.did, [1, 1])
+
+    def test_level_only_never_leaves_the_model(self):
+        ui = self.UI(self.CHAT, "Helium")
+        with self.assertRaisesRegex(AssertionError, "開了選單"):
+            self.choose(ui, None, "high")
+        self.assertEqual(ui.did, [])
+        core._save("ring.json", {"chat": self.CHAT})
+        new = ["自動", "Helium", "Neon", "Neon 中等", "Neon 高"]
+        ui = self.UI(new, "Helium")
+        with self.assertRaisesRegex(AssertionError, "開了選單"):
+            self.choose(ui, None, "high")
+        self.assertEqual((ui.ring[ui.at], ui.did), ("Helium", [1, -1]))
+        core._save("ring.json", {"chat": ["自動", "Neon", "Neon 中等", "Neon 高"]})
+        ui = self.UI(["自動", "Neon", "Neon 中等", "Neon 高"], "Neon 高")
+        self.assertEqual((self.choose(ui, None, "low"), ui.did), ("Neon", [-1, -1]))
+
+    def test_goes_back_when_stopped_halfway(self):
+        for jam, where in ((None, "Helium"), ("回不去", None)):
+            core._save("ring.json", {})
+            ui = self.UI(self.CHAT, "Helium")
+            press = ui.press
+
+            def stuck(step, what):
+                if not (ui.at == 4 and (step > 0 or jam)):
+                    press(step, what)
+            ui.press = stuck
+            if jam:
+                with self.assertRaises(errors.Unavailable) as e:
+                    self.choose(ui, "Neon", "high", given=("effort",))
+                self.assertIn("沒有送出", str(e.exception))
+                with self.assertRaisesRegex(AssertionError, "開了選單"):
+                    self.choose(ui, "Neon", "high")
+            else:
+                with self.assertRaisesRegex(AssertionError, "開了選單"):
+                    self.choose(ui, "Neon", "high")
+                self.assertEqual(ui.ring[ui.at], where)
+
+    def test_free_account_is_never_pressed(self):
+        core._save("efforts.json", {})
+        for models, chat in (({}, {}), ({"自動": True, "Helium": True}, {"自動": True}), ({"自動": True, "Helium": True}, {"自動": True, "Helium": False})):
+            core._save("models.json", models)
+            core._save("chat_models.json", chat)
+            for mode in (True, False):
+                ui = self.UI(self.CHAT, "自動")
+                core._cycle(ui, "Neon", "high", mode)
+                self.assertEqual(ui.did, [], (models, mode))
+        core._save("chat_models.json", {"Helium": True, "Neon": True})
+        core._cycle(ui, "Neon", "high", True)
+        self.assertEqual(ui.ring[ui.at], "Neon 高")
+
+    def test_stops_when_the_user_comes_back(self):
+        ui = self.UI(self.CHAT, "自動")
+        ui.busy = True
+        with self.assertRaises(core.Busy):
+            self.choose(ui, "Neon", "high")
+        self.assertEqual(ui.did, [])
+
+
+class ChatFiles(unittest.TestCase):
+    def setUp(self):
+        self.t = tempfile.TemporaryDirectory()
+        self.addCleanup(self.t.cleanup)
+        self.root, self.clk = Path(self.t.name).resolve(), [100000.0]
+        names = lambda *a: {"ATTACHMENT_PREVIEW_OPEN": {"預覽附件"}, "CHAT_INPUT_REMOVE_ATTACHMENT": {"移除附件"}, "UNIFIED_TOOL_PICKER_ATTACH": {"附加"}, "UNIFIED_TOOL_PICKER_FILES": {"檔案"},
+                            "CHAT_INPUT_UPLOAD_FAILED_TERMINAL": {"無法上傳這個檔案"}}.get(a[0], {"OFF"} if "_OFF_" in a[0] else {"X"})
+        for p in (mock.patch.object(core, "STATE", self.root / "state"), mock.patch.object(files, "ROOT", self.root / "Gemcue"), mock.patch.object(core, "names", names),
+                  mock.patch.object(core.time, "sleep", lambda x: self.clk.__setitem__(0, self.clk[0] + x)), mock.patch.object(core.time, "monotonic", lambda: self.clk[0]),
+                  mock.patch.object(core.time, "time", lambda: self.clk[0]), mock.patch.object(core, "_awake")):
+            p.start()
+            self.addCleanup(p.stop)
+        self.pics = []
+        for n in ("走路-01.png", "走路-02.png"):
+            (self.root / n).write_bytes(b"PNG" + n.encode())
+            self.pics.append(self.root / n)
+
+    class E:
+        def __init__(self, role, ident="", label="", kids=(), **attrs):
+            self.r, self.i, self.l, self.kids, self.a, self.up = role, ident, label, list(kids), attrs, None
+            for k in self.kids:
+                k.up = self
+
+        def walk(self):
+            yield self
+            for k in self.kids:
+                yield from k.walk()
+
+    class Screen:
+        def __init__(self, root, clk, on=None):
+            self.root, self.clk, self.on, self.did = root, clk, on or {}, []
+            self.app, self.A = root, self
+
+        def fresh(self): pass
+        def role(self, e): return e.r
+        def ident(self, e): return e.i
+        def label(self, e): return e.l
+        def windows(self): return self.root.kids
+        def all(self, pred, root=None): return [e for e in (root or self.root).walk() if pred(e)]
+        def active(self): return False
+
+        def find(self, root, pred, limit=0, skip=None):
+            out, todo = [], [root]
+            while todo and not (limit and len(out) >= limit):
+                e = todo.pop(0)
+                if not (skip and skip(e)):
+                    out += [e] if pred(e) else []
+                    todo = e.kids + todo
+            return out
+        def button(self, labels, root=None): return next(iter(self.all(lambda e: e.r == "AXButton" and e.l in labels, root)), None)
+        def first(self, pred, root=None): return next(iter(self.all(pred, root)), None)
+        def texts(self, e): return [x.a["AXValue"] for x in e.walk() if x.r == "AXStaticText"]
+
+        def attr(self, e, name):
+            return e.up if name == "AXParent" else e.kids if name == "AXChildren" else e.a.get(name)
+
+        def set(self, e, name, value):
+            self.did.append((e.i or e.l, name, value))
+            e.a[name] = value
+            self.on.get(name, lambda e: None)(e)
+
+        def press(self, e, what, quick=False):
+            self.did.append(e.i or e.l)
+            self.on.get(e.i or e.l, lambda e: None)(e)
+
+        def AXUIElementCopyActionNames(self, e, _):
+            return 0, ["AXPress", "Name:移除附件\nTarget:0x0\nSelector:(null)", "Name:編輯圖片\nTarget:0x0\nSelector:(null)"]
+
+        def AXUIElementPerformAction(self, e, act):
+            self.did.append((e.a.get("AXHelp") or e.i, act.split("\n")[0]))
+            if act.startswith("Name:移除") and "卡住" not in self.on:
+                e.up.kids.remove(e)
+            return 0
+
+        def wait(self, fn, timeout, what, every=0.3):
+            end = self.clk[0] + timeout
+            while not (r := fn()):
+                if self.clk[0] > end:
+                    raise DeskError("等不到：" + what)
+                self.clk[0] += every
+            return r
+
+    def chip(self, name, *kids):
+        return self.E("AXButton", "", "預覽附件", kids, AXHelp=name)
+
+    def box(self, *kids):
+        return self.Screen(self.E("AXWindow", kids=[self.chip("對話裡的.png"), self.E("AXGroup", kids=[self.E("AXScrollArea", kids=kids), self.E("AXTextArea"), self.E("AXButton", "", "附加")])]), self.clk)
+
+    def test_chat_has_to_be_asked_for(self):
+        pick = lambda mode, folder, files_: core.settle(None, mode, "neon", "high", folder, files_)["mode"]
+        with mock.patch.object(core, "project_config", return_value=({}, None)), mock.patch.object(core, "config", return_value={"default": {"mode": "chat"}}):
+            self.assertEqual([pick("chat", False, True), pick(None, False, True), pick("task", False, True)], ["chat", "task", "task"])
+            with self.assertRaisesRegex(UsageError, "資料夾"):
+                pick("chat", True, False)
+            with mock.patch.object(ax, "CHAT_FILES", False), self.assertRaises(UsageError):
+                pick("chat", False, True)
+
+    def test_order_is_told_when_it_matters(self):
+        self.assertEqual(core.upload.listed("看圖", ["a.png"]), "看圖")
+        self.assertTrue(core.upload.listed("看圖", ["b.png", "a.png"]).endswith("1. b.png; 2. a.png"))
+
+    def test_only_our_own_files_are_removed(self):
+        ui = self.box(self.chip("使用者的.png"), self.chip("gemcueab12cd-01-走路.png"), self.chip("gemcueab12cd-02-走路.png"), self.chip("gemcue-說明.png"))
+        core.upload._mark(True)
+        core.upload.drop(ui)
+        self.assertEqual([n for n, _ in core.upload.chips(ui)], ["使用者的.png", "gemcue-說明.png"])
+        self.assertFalse((core.STATE / "attached.json").exists())
+        ui = self.box(self.chip("gemcueab12cd-01-走路.png"))
+        ui.on["卡住"] = None
+        core.upload._mark(True)
+        with self.assertRaisesRegex(DeskError, "無法自動移除"):
+            core.upload.drop(ui)
+        self.assertTrue((core.STATE / "attached.json").exists())
+
+    def test_leftovers_go_first_and_the_users_are_left_alone(self):
+        ui = self.box(self.chip("gemcueab12cd-01-走路.png"))
+        core.upload._mark(True)
+        core.upload.ready(ui)
+        self.assertEqual(core.upload.chips(ui), [])
+        with self.assertRaisesRegex(core.Busy, "使用者還沒送出的附件"):
+            core.upload.ready(self.box(self.chip("使用者的.png")))
+        with self.assertRaises(core.Busy):
+            core.upload.ready(self.box(self.E("AXStaticText", AXHelp="使用者的.pdf", AXValue="使用者的.pdf")))
+        core.upload.ready(self.box(self.E("AXStaticText", AXHelp="說明", AXValue="別的文字")))
+
+    def test_only_images_and_only_ten(self):
+        for paths, say in (([self.root / "說明.pdf"], "只能附圖片"), ([self.root / "掃描.tiff"], "掃描.tiff"), ([self.root / "a.png", self.root / "聲音.wav"], "聲音.wav"), ([self.root / f"{i}.png" for i in range(11)], "最多附 10 張")):
+            g, err, rc, did = self.go(attachments=paths)
+            self.assertEqual((rc, did, g.sent, g.where), (2, [], [], []))
+            self.assertRegex(str(err), say + ".*沒有送出|沒有送出.*" + say)
+
+    def picker(self, rows, after=None, more=()):
+        E = self.E
+        row = lambda n: E("AXRow", kids=[E("AXStaticText", AXValue=n)])
+        before = E("AXOutline", "ListView", AXRows=[row("別的檔案")] * 4000)
+        ok = E("AXButton", "OKButton", "打開", AXEnabled=False)
+        panel = E("AXWindow", "open-panel", kids=[E("AXOutline", "_NS:8", AXRows=[row("桌面")]), before, E("AXTextField", "Search", AXSubrole="AXSearchField"), ok, E("AXButton", "CancelButton", "取消")])
+        main = E("AXWindow", kids=[E("AXButton", "", "附加"), E("AXScrollArea"), E("AXTextArea")])
+        ui = self.Screen(E("AXApplication", kids=[main]), self.clk)
+        shut = lambda e: ui.root.kids.remove(panel)
+        ui.on = {"AXValue": lambda e: before.a.update(AXRows=[row(n) for n in rows(e.a["AXValue"])]), "AXSelectedRows": lambda e: ok.a.update(AXEnabled=True), "CancelButton": shut,
+                 "OKButton": lambda e: (shut(e), after and after(ui, main.kids[1])), **dict(more)}
+        return ui, panel, main
+
+    @contextlib.contextmanager
+    def still(self):
+        with mock.patch.object(core.upload, "keep_below", lambda A: contextlib.nullcontext(lambda: None)), mock.patch("gemcue.fetch.Grab", return_value=mock.Mock(popups=lambda: [])), \
+                mock.patch.object(core.upload, "_at", lambda folder: contextlib.nullcontext()):
+            yield
+
+    def put(self, ui, panel, paths=None):
+        def opened(u, ours):
+            ours[:] = [True]
+            u.root.kids.append(panel)
+            return panel
+        with mock.patch.object(core.upload, "_open", opened), mock.patch.object(core, "_minimized", return_value=False), mock.patch.object(core.upload, "_aside"), self.still():
+            return core.upload.put(ui, "ab12cd", paths or self.pics)
+
+    def test_whole_trip(self):
+        seen = []
+
+        def rows(stem):
+            seen.append(sorted(p.name for p in (files.ROOT / "chat/gemcueab12cd").iterdir()))
+            return ["別的 " + stem + " 紀錄.txt", stem + "-02-走路-02.png", stem + "-01-走路-01.png"]
+
+        def after(ui, strip):
+            self.assertTrue((core.STATE / "attached.json").exists())
+            busy = self.E("AXBusyIndicator")
+            strip.kids = [self.chip("gemcueab12cd-02-走路-02.png", busy), self.chip("gemcueab12cd-01-走路-01.png")]
+            for k in strip.kids:
+                k.up = strip
+            n = [0]
+            ui.fresh = lambda: (n.__setitem__(0, n[0] + 1), n[0] == 4 and strip.kids[0].kids.clear())
+        ui, panel, _ = self.picker(rows, after)
+        self.assertEqual(self.put(ui, panel), ["走路-02.png", "走路-01.png"])
+        self.assertEqual(seen, [["gemcueab12cd-01-走路-01.png", "gemcueab12cd-02-走路-02.png"]])
+        chosen = next(v for w, k, v in (d for d in ui.did if len(d) == 3) if k == "AXSelectedRows")
+        self.assertEqual(sorted(ui.texts(r)[0] for r in chosen), ["gemcueab12cd-01-走路-01.png", "gemcueab12cd-02-走路-02.png"])
+        self.assertFalse((files.ROOT / "chat/gemcueab12cd").exists())
+
+    def test_nothing_is_left_behind_when_it_fails(self):
+        mine = lambda stem: [stem + "-01-走路-01.png", stem + "-02-走路-02.png"]
+
+        def one(ui, strip):
+            strip.kids = [self.chip("gemcueab12cd-01-走路-01.png")]
+            strip.kids[0].up = strip
+
+        def refused(ui, strip):
+            one(ui, strip)
+            strip.kids.append(self.E("AXButton", "", "無法上傳這個檔案"))
+        for rows, after, kind, say in ((lambda s: [], None, DeskError, "Spotlight"), (mine, None, DeskError, "沒有出現附件"), (mine, one, UsageError, "只接受 1 張"), (mine, refused, UsageError, "不接受")):
+            with self.subTest(say=say):
+                ui, panel, main = self.picker(rows, after)
+                with self.assertRaisesRegex(DeskError, say) as e:
+                    self.put(ui, panel)
+                self.assertIs(type(e.exception), kind)
+                self.assertIn("沒有送出", str(e.exception))
+                self.assertEqual((core.upload.chips(ui), ui.root.kids), ([], [main]))
+                self.assertFalse((files.ROOT / "chat/gemcueab12cd").exists())
+
+    def test_hidden_window_is_shown_first(self):
+        with mock.patch.object(core, "_minimized", return_value=True), self.assertRaises(core.NeedWindow):
+            core.upload.put(self.box(), "ab12cd", self.pics)
+
+    def test_menu_waits_for_a_pause_in_typing(self):
+        E = self.E
+        item, menu = E("AXMenuItem", "", "檔案"), E("AXMenu")
+        ui, panel, main = self.picker(lambda s: [])
+        ui.on = {"檔案": lambda e: ui.root.kids.append(panel)}
+        typed = iter([0.1, 0.5, 5.0])
+        grab = mock.Mock(popups=lambda: [1] if ui.did else [], menu=lambda: (menu, [E("AXMenuItem", "", "雲端硬碟"), item]))
+        with mock.patch("gemcue.fetch.Grab", return_value=grab), mock.patch.object(core.upload, "typing_seconds", lambda: next(typed)), mock.patch.object(core.upload, "mouse_busy", return_value=False):
+            self.assertIs(core.upload._open(ui, [False]), panel)
+        self.assertEqual(ui.did, ["附加", "檔案"])
+        ui.did.clear()
+        with mock.patch("gemcue.fetch.Grab", return_value=grab), mock.patch.object(core.upload, "typing_seconds", return_value=0.1), self.assertRaisesRegex(core.Busy, "打字"):
+            core.upload._open(ui, [False])
+        self.assertEqual(ui.did, [])
+        with mock.patch("gemcue.fetch.Grab", return_value=mock.Mock(popups=lambda: [1])), self.assertRaisesRegex(core.Busy, "選單開著"):
+            core.upload._open(ui, [False])
+        self.assertEqual(ui.did, [])
+        grab.menu = lambda: (menu, [E("AXMenuItem", "", "雲端硬碟")])
+        ui.did.clear()
+        with mock.patch("gemcue.fetch.Grab", return_value=grab), mock.patch.object(core.upload, "typing_seconds", return_value=9), mock.patch.object(core.upload, "mouse_busy", return_value=False), self.assertRaisesRegex(DeskError, "沒有「檔案」"):
+            core.upload._open(ui, [False])
+        self.assertEqual(ui.did, ["附加", ("", "AXCancel")])
+        mine, pauses = [False], iter([9, 0.1])
+        with mock.patch("gemcue.fetch.Grab", return_value=mock.Mock(popups=lambda: [])), mock.patch.object(core.upload, "typing_seconds", lambda: next(pauses, 0.1)), \
+                mock.patch.object(core.upload, "mouse_busy", return_value=False), self.assertRaisesRegex(core.Busy, "打字"):
+            core.upload._open(ui, mine)
+        self.assertEqual(mine, [None])
+
+    def go(self, put=None, **kw):
+        g, did = SweepGemini(self.clk, 0), []
+        g.sent = list(kw.pop("seen", ()))
+
+        def putting(ui, jid, paths, log=None):
+            did.append(("附", [p.name for p in paths], len(g.sent)))
+            core.upload._mark(True)
+            return (put or (lambda: [p.name for p in reversed(paths)]))()
+        args = {"model": "Neon", "effort": "high", "log": lambda m: None, "attachments": self.pics, "chat": True, **kw}
+        with mock.patch.object(core, "UI", return_value=g), mock.patch.object(core, "_choose", lambda ui, *a, **k: did.append("選模型")), mock.patch.object(core, "_go"), mock.patch.object(core, "_current", return_value="Neon"), \
+                mock.patch.object(core, "_chat_id", return_value="sidebar.conversation.c1"), mock.patch.object(core, "_answer_card", return_value=None), mock.patch.object(core, "copy_reply", return_value="看到了"), \
+                mock.patch.object(core.upload, "put", putting), mock.patch.object(core.upload, "drop", lambda ui: (did.append("拿掉"), core.upload._mark(False))), mock.patch("gemcue.ax.screen_locked", return_value=False):
+            try:
+                res, rc = core.run(args.pop("prompt", "看圖"), **args)
+            except DeskError as e:
+                res, rc = e, e.code
+        return g, res, rc, did
+
+    def test_sent_as_a_chat(self):
+        g, res, rc, did = self.go()
+        self.assertEqual((rc, res["mode"], res["reply"], res["sent_files"]), (0, "chat", "看到了", ["走路-02.png", "走路-01.png"]))
+        self.assertEqual(did, ["選模型", ("附", ["走路-01.png", "走路-02.png"], 0)])
+        self.assertEqual(len(g.sent), 1)
+        self.assertIn("1. 走路-02.png; 2. 走路-01.png", g.sent[0])
+        g, res, rc, did = self.go(prompt="再看這張", resume=True, job=res["job"], attachments=self.pics[:1], seen=g.sent)
+        self.assertEqual((rc, res["sent_files"], g.sent[-1]), (0, ["走路-01.png"], "再看這張"))
+
+    def test_failed_send_takes_the_files_back(self):
+        with mock.patch.object(core, "submit", side_effect=DeskError("送出鈕沒出現")):
+            g, err, rc, did = self.go()
+        self.assertEqual((rc, err.sent, did[-1], g.sent), (1, False, "拿掉", []))
+        n = [0]
+
+        def later():
+            n[0] += 1
+            if n[0] == 1:
+                raise core.Busy("使用者一直在打字")
+            return ["走路-01.png", "走路-02.png"]
+        g, res, rc, did = self.go(put=later)
+        self.assertEqual((rc, n[0], len(g.sent)), (0, 2, 1))
+
+    def test_pictures_are_taken_back_when_send_does_nothing(self):
+        def press(error):
+            def submit(ui, text, track=None, **k):
+                track["pressed"] = True
+                raise error
+            return submit
+        for error, back in ((DeskError("按了送出，但 Gemini 沒有反應"), True), (KeyboardInterrupt(), False), (SystemExit(1), False)):
+            with self.subTest(error=error), mock.patch.object(core, "submit", press(error)), mock.patch.object(core, "_record"):
+                try:
+                    self.go()
+                except BaseException:
+                    pass
+            self.assertEqual(core.upload.marked(), not back)
+            core.upload._mark(False)
+
+    def test_pressed_then_interrupted_keeps_the_pictures(self):
+        for error in (core.Busy("使用者回來了"), core.Locked("鎖屏")):
+            def submit(ui, text, track=None, **k):
+                track["pressed"] = True
+                raise error
+            with self.subTest(error=error), mock.patch.object(core, "submit", submit), mock.patch.object(core, "_record"):
+                did = self.go(queue=0)[3]
+            self.assertNotIn("拿掉", did)
+            core.upload._mark(False)
+
+    def test_menus_the_user_opened_are_left_alone(self):
+        for start, active, ours in ((False, False, False), (True, False, True), (True, True, True), (None, False, True), (None, True, False), (None, core.Locked("鎖屏"), False)):
+            closed, box = [], self.box()
+            box.active = mock.Mock(side_effect=[active])
+
+            def opening(ui, ours):
+                ours[:] = [start]
+                raise core.Busy("Gemini 已經有選單開著")
+
+            @contextlib.contextmanager
+            def folder(_):
+                try:
+                    yield
+                finally:
+                    closed.append("還原資料夾")
+            with mock.patch.object(core.upload, "_open", opening), mock.patch.object(core, "_minimized", return_value=False), self.still(), mock.patch.object(core.upload, "_at", folder), \
+                    mock.patch.object(core.upload, "_shut", lambda ui: closed.append("選單")), mock.patch.object(core.upload, "_close", lambda ui: closed.append("視窗")), self.assertRaises(core.Busy):
+                core.upload.put(box, "ab12cd", self.pics)
+            self.assertEqual(closed, [*(["選單", "視窗"] if ours else []), "還原資料夾"], (start, active))
+
+    def test_close_waits_until_the_picker_is_gone(self):
+        ui, panel, main = self.picker(lambda stem: [])
+        ui.root.kids.append(panel)
+        left = [6]
+
+        def gone(_):
+            if panel in ui.root.kids and "CancelButton" in ui.did:
+                left[0] -= 1
+                if not left[0]:
+                    ui.root.kids.remove(panel)
+            return panel if panel in ui.root.kids else None
+        ui.on["CancelButton"] = lambda e: None
+        with mock.patch.object(core.upload, "_panel", gone):
+            core.upload._close(ui)
+        self.assertEqual((ui.root.kids, ui.did.count("CancelButton")), ([main], 1))
+
+    def test_picker_goes_to_the_rightmost_screen(self):
+        rect = lambda x, y, w, h: mock.Mock(origin=mock.Mock(x=x, y=y), size=mock.Mock(width=w, height=h))
+        for screens, want in (([rect(0, 0, 1710, 1112)], (1650, 1052)), ([rect(0, 0, 2560, 1440), rect(-2560, -880, 2560, 1440)], (2500, 1380)), ([rect(0, 0, 1710, 1112), rect(1710, -300, 2560, 1440)], (4210, 1080))):
+            quartz = mock.Mock(CGGetActiveDisplayList=lambda n, a, b: (0, range(len(screens)), len(screens)), CGDisplayBounds=screens.__getitem__, CGPointMake=lambda x, y: (x, y))
+            ui = mock.Mock()
+            ui.A.AXValueCreate = lambda kind, at: at
+            with mock.patch.dict(sys.modules, {"Quartz": quartz}):
+                core.upload._aside(ui, "視窗")
+            ui.set.assert_called_once_with("視窗", "AXPosition", want)
+
+    def test_picture_pasted_while_we_were_busy_is_not_sent(self):
+        looks = [0]
+
+        def chips(ui):
+            looks[0] += 1
+            return [("使用者的.png", None)] if looks[0] == 3 else []
+        with mock.patch.object(core.upload, "chips", chips):
+            g, res, rc, did = self.go()
+        self.assertEqual((rc, len(g.sent), [d for d in did if d == "拿掉"]), (0, 1, ["拿掉"]))
+        self.assertEqual([d[2] for d in did if d[0] == "附"], [0, 0])
+
+    def test_not_seeing_the_box_is_not_the_same_as_empty(self):
+        blank = self.Screen(self.E("AXWindow", kids=[self.E("AXStaticText", AXValue="說明頁")]), self.clk)
+        self.assertIsNone(core.upload.chips(blank))
+        core.upload._mark(True)
+        with self.assertRaises(DeskError):
+            core.upload.drop(blank)
+        core.upload.sent(blank)
+        core.upload.ready(blank)
+        self.assertTrue(core.upload.marked())
+        core.upload._mark(False)
+        ui = self.box(self.chip("gemcueab12cd-01-走路.png"))
+        core.upload.ready(ui)
+        self.assertEqual(core.upload.chips(ui), [])
+        ui, real, n = self.box(self.chip("gemcueab12cd-01-走路.png")), core.upload.chips, [0]
+
+        def flaky(x):
+            n[0] += 1
+            return [] if n[0] == 1 else real(x)
+        core.upload._mark(True)
+        with mock.patch.object(core.upload, "chips", flaky):
+            core.upload.drop(ui)
+        self.assertEqual((real(ui), core.upload.marked()), ([], False))
+
+    def test_opens_right_in_our_folder(self):
+        mine = ["gemcueab12cd-02-走路-02.png", "gemcueab12cd-01-走路-01.png"]
+
+        def after(ui, strip):
+            strip.kids = [self.chip(n) for n in mine]
+            for k in strip.kids:
+                k.up = strip
+        ui, panel, _ = self.picker(lambda stem: [], after)
+        next(k for k in panel.kids if k.i == "ListView").a["AXRows"] = [self.E("AXRow", kids=[self.E("AXStaticText", AXValue=n)]) for n in mine]
+        self.assertEqual(self.put(ui, panel), ["走路-02.png", "走路-01.png"])
+        self.assertNotIn("AXValue", [d[1] for d in ui.did if len(d) == 3])
+
+    def test_last_folder_of_the_user_is_restored(self):
+        kept = {"NSNavLastRootDirectory": "/Users/x/文件", "NSOSPLastRootDirectory": b"book"}
+        now, seen = dict(kept), []
+        put = lambda k, v, app: now.pop(k, None) if v is None else now.__setitem__(k, v)
+        prefs = mock.Mock(CFPreferencesCopyAppValue=lambda k, app: now.get(k), CFPreferencesSetAppValue=put, CFPreferencesAppSynchronize=lambda app: seen.append((app, dict(now))))
+        with mock.patch.dict(sys.modules, {"CoreFoundation": prefs}):
+            with self.assertRaises(KeyboardInterrupt), core.upload._at(Path("/Users/x/Gemcue/chat/gemcueab12cd")):
+                self.assertEqual(seen, [(ax.BUNDLE, {**kept, "NSNavLastRootDirectory": "/Users/x/Gemcue/chat/gemcueab12cd"})])
+                now.update(NSNavLastCurrentDirectory="/tmp", NSOSPLastRootDirectory=b"other")
+                raise KeyboardInterrupt
+            self.assertEqual((now, seen[-1]), (kept, (ax.BUNDLE, kept)))
+            for theirs in (False, True):
+                with self.subTest(theirs=theirs):
+                    killed = core.upload._at(core.upload._dir("ab12cd"))
+                    killed.__enter__()
+                    now.pop("NSNavLastRootDirectory")
+                    now["NSOSPLastRootDirectory"] = b"book\x00Users\x00x\x00" + (b"Pictures" if theirs else b"Gemcue\x00chat\x00gemcueab12cd")
+                    after = dict(now) if theirs else kept
+                    core.upload.ready(self.box())
+                    self.assertEqual((now, (core.STATE / "picker.json").exists()), (after, False))
+                    now.clear()
+                    now.update(kept)
+                    with mock.patch.object(core.upload, "_back"):
+                        killed.__exit__(None, None, None)
+
+    def test_folder_of_the_copies_is_never_chosen(self):
+        def after(ui, strip):
+            strip.kids = [self.chip("gemcueab12cd-01-走路-01.png")]
+            strip.kids[0].up = strip
+        ui, panel, _ = self.picker(lambda stem: [stem, stem + "-01-走路-01.png"], after)
+        here, mac = (self.E("AXRadioButton", i, t, AXValue=v) for i, t, v in (("目前", "「下載項目」", 1), ("整台", "這台 Mac", 0)))
+        other = self.E("AXRadioButton", "別的", "別的", AXValue=0)
+        for k in (group := self.E("AXRadioGroup", kids=[mac, here]), other):
+            k.up = panel
+        panel.kids += [other, group]
+        ui.on["整台"] = lambda e: (mac.a.update(AXValue=1), here.a.update(AXValue=0))
+        self.assertEqual(self.put(ui, panel, self.pics[:1]), ["走路-01.png"])
+        chosen = next(d[2] for d in ui.did if len(d) == 3 and d[1] == "AXSelectedRows")
+        self.assertEqual([ui.texts(r) for r in chosen], [["gemcueab12cd-01-走路-01.png"]])
+        self.assertEqual((ui.did.count("整台"), "目前" in ui.did, "別的" in ui.did), (1, False, False))
+
+    def test_picker_in_icon_and_column_view(self):
+        E = self.E
+        names = lambda stem: [stem + "-01-走路-01.png", stem + "-02-走路-02.png"]
+
+        def after(ui, strip):
+            strip.kids = [self.chip(n) for n in names("gemcueab12cd")]
+            for k in strip.kids:
+                k.up = strip
+
+        def into(panel, e):
+            e.up = panel
+            panel.kids.insert(1, e)
+        ui, panel, _ = self.picker(names, after)
+        old = panel.kids.pop(1)
+        part = E("AXList", "", "較早的")
+        icons = E("AXList", "IconView", kids=[part])
+        into(panel, icons)
+        ok = next(k for k in panel.kids if k.i == "OKButton")
+        ui.on["AXValue"] = lambda e: part.kids.extend(E("AXGroup", n, kids=[E("AXImage", n, n)]) for n in ["gemcueab12cd", "別的.png", *names(e.a["AXValue"])])
+        ui.on["AXSelectedChildren"] = lambda e: ok.a.update(AXEnabled=True)
+        self.assertEqual(self.put(ui, panel), ["走路-01.png", "走路-02.png"])
+        self.assertEqual([(g.r, g.i) for g in icons.a["AXSelectedChildren"]], [("AXGroup", n) for n in names("gemcueab12cd")])
+
+        for lost in (False, True):
+            with self.subTest(lost=lost):
+                ui, panel, main = self.picker((lambda stem: []) if lost else names, after)
+                rows = panel.kids.pop(1)
+                column = E("AXBrowser", "ColumnView", kids=[E("AXScrollArea")])
+                into(panel, column)
+                view = E("AXMenuButton", "View Options", kids=[E("AXMenu", kids=[E("AXMenuItem", "cmdViewAsList:"), E("AXMenuItem", "cmdViewAsColumns:")])])
+                into(panel, view)
+
+                def show(new):
+                    gone = next(k for k in panel.kids if k.i in ("ListView", "ColumnView"))
+                    panel.kids.remove(gone)
+                    into(panel, new)
+                ui.on |= {"cmdViewAsList:": lambda e: show(rows), "cmdViewAsColumns:": lambda e: show(column)}
+                with mock.patch.object(core.upload, "_calm"):
+                    if lost:
+                        with self.assertRaisesRegex(DeskError, "搜尋不到"):
+                            self.put(ui, panel)
+                    else:
+                        self.assertEqual(self.put(ui, panel), ["走路-01.png", "走路-02.png"])
+                did = [d for d in ui.did if isinstance(d, str)]
+                self.assertEqual(did, ["View Options", "cmdViewAsList:", "View Options", "cmdViewAsColumns:", "CancelButton" if lost else "OKButton"])
+                self.assertIn(column, panel.kids)
+
+    def test_says_columns_were_lost_only_when_they_were(self):
+        for menu in (None, []):
+            with self.subTest(menu=menu):
+                ui, panel, _ = self.picker(lambda stem: [])
+                panel.kids.pop(1)
+                for e in [self.E("AXBrowser", "ColumnView"), *([] if menu is None else [self.E("AXMenuButton", "View Options")])]:
+                    e.up = panel
+                    panel.kids.insert(1, e)
+                said = []
+                with mock.patch.object(core.upload, "_calm"), self.assertRaises(DeskError):
+                    core.upload._pick(ui, panel, "gemcueab12cd", 2, said.append)
+                self.assertEqual(said, [])
+
+    def test_picker_never_stays_open(self):
+        mine = lambda stem: [stem + "-01-走路-01.png", stem + "-02-走路-02.png"]
+        ui, panel, main = self.picker(mine, more={"OKButton": lambda e: None})
+        with self.assertRaises(DeskError):
+            self.put(ui, panel)
+        self.assertEqual((ui.root.kids, core.upload.marked()), ([main], False))
+        ui, panel, main = self.picker(mine)
+
+        def late(u, ours):
+            ours[:] = [True]
+            sleep = core.time.sleep
+            core.time.sleep = lambda x: (sleep(x), panel in u.root.kids or "CancelButton" in u.did or u.root.kids.append(panel))
+            self.addCleanup(setattr, core.time, "sleep", sleep)
+            raise DeskError("等不到選檔視窗")
+        with mock.patch.object(core.upload, "_open", late), mock.patch.object(core, "_minimized", return_value=False), self.still(), self.assertRaisesRegex(DeskError, "等不到選檔視窗"):
+            core.upload.put(ui, "ab12cd", self.pics)
+        self.assertEqual((ui.root.kids, "CancelButton" in ui.did), ([main], True))
+
+    def test_windows_above_gemini_go_back(self):
+        G, chrome, notes, mail = 1, 10, 20, 30
+        box = lambda p: (p, 0.0, 1000.0, 800.0)
+        shown = [(11, chrome, box(1)), (12, chrome, box(2)), (21, notes, box(3)), (1, G, box(0)), (31, mail, box(4))]
+        stack, front, did = list(shown), [chrome], []
+
+        def above():
+            return [(n, p, b) for n, p, b in stack[:next(i for i, w in enumerate(stack) if w[1] == G)]]
+
+        class A:
+            kAXValueCGPointType, kAXValueCGSizeType = "p", "z"
+            AXUIElementCreateApplication = staticmethod(lambda pid: ("app", pid))
+
+            @staticmethod
+            def AXUIElementCopyAttributeValue(e, k, _):
+                return 0, [w for w in stack if w[1] == e[1]] if k == "AXWindows" else (k, e[2])
+
+            @staticmethod
+            def AXValueGetValue(v, kind, _):
+                x, y, w, h = v[1]
+                return True, mock.Mock(x=x, y=y) if kind == "p" else mock.Mock(width=w, height=h)
+
+            @staticmethod
+            def AXUIElementPerformAction(w, act):
+                did.append((w[0], act))
+                stack.remove(w)
+                stack.insert(0 if w[1] == front[0] else next((i for i, x in enumerate(stack) if x[1] != front[0]), 0) if stack[0][1] == front[0] else 1, w)
+        space = mock.Mock()
+        space.frontmostApplication.return_value.processIdentifier.side_effect = lambda: front[0]
+        with mock.patch.object(ax, "_above", above), mock.patch.object(ax, "running", return_value=[mock.Mock(processIdentifier=lambda: G)]), mock.patch("AppKit.NSWorkspace", mock.Mock(sharedWorkspace=lambda: space)):
+            with ax.keep_below(A):
+                pass
+            self.assertEqual(did, [])
+            with ax.keep_below(A):
+                stack.insert(0, stack.pop(3))
+            self.assertEqual(stack, shown)
+            did.clear()
+            with ax.keep_below(A):
+                stack.insert(0, stack.pop(3))
+                front[0] = G
+            self.assertEqual(did, [])
+
+    def test_names_written_differently_on_screen(self):
+        import unicodedata
+        pics = [self.root / "caf\u00e9 12:30.png", self.root / "テスト.png"]
+        for p in pics:
+            p.write_bytes(b"PNG")
+        shown = lambda stem: [unicodedata.normalize("NFD", f"{stem}-{i:02d}-{p.name}").replace(":", "/") for i, p in enumerate(pics, 1)]
+
+        def after(ui, strip):
+            strip.kids = [self.chip(n) for n in reversed(shown("gemcueab12cd"))]
+            for k in strip.kids:
+                k.up = strip
+        ui, panel, _ = self.picker(shown, after)
+        self.assertEqual(self.put(ui, panel, pics), ["テスト.png", "caf\u00e9 12:30.png"])
+        pics = [self.root / d / "1.png" for d in ("改前", "改後")]
+        for p in pics:
+            p.parent.mkdir()
+            p.write_bytes(b"PNG")
+        ui, panel, _ = self.picker(shown, after)
+        self.assertEqual(self.put(ui, panel, pics), ["改後/1.png", "改前/1.png"])
+
+    def test_stale_copies_are_removed(self):
+        for n, old in (("gemcueab12cd", 2 * 86400), ("gemcue123456", 60), ("使用者的", 9 * 86400)):
+            d = files.ROOT / "chat" / n
+            d.mkdir(parents=True)
+            os.utime(d, (self.clk[0] - old,) * 2)
+        core.expire()
+        self.assertEqual(sorted(p.name for p in (files.ROOT / "chat").iterdir()), ["gemcue123456", "使用者的"])
+
+
 class PicturesNotDrawn(unittest.TestCase):
     CARD = "tab_stop_rich_image_card_0"
 
@@ -1692,7 +2453,7 @@ class SameTitle(unittest.TestCase):
         self.now = 0.0
         for p in (mock.patch.object(core, "_rows", side_effect=lambda _ui: iter(self.rows)), mock.patch.object(core.time, "monotonic", side_effect=lambda: self.now),
                   mock.patch.object(core.time, "sleep"), mock.patch.object(core, "_hands_off"), mock.patch.object(core, "_here", return_value=True),
-                  mock.patch.object(core, "_side", return_value=(None, None))):
+                  mock.patch.object(core, "_side", return_value=(None, None)), mock.patch.object(core, "_show_side", return_value=True)):
             p.start()
             self.addCleanup(p.stop)
         self.rows = list(rows)
@@ -2105,13 +2866,25 @@ class ReadmeExamples(unittest.TestCase):
         import shlex
         argv = shlex.split(line)[1:]
         for flag, make in (("--file", lambda p: p.write_bytes(b"x")), ("--folder", lambda p: p.mkdir(exist_ok=True))):
-            if flag in argv:
-                make(Path(d) / argv[argv.index(flag) + 1])
+            for name in (v for k, v in zip(argv, argv[1:]) if k == flag):
+                make(Path(d) / name)
         err = io.StringIO()
         with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as c, \
                 mock.patch.object(core, "run", side_effect=lambda **kw: (sent.append(kw), ({"status": "ok", "reply": ""}, 0))[1]):
             cli.main(argv)
         return c.exception.code, err.getvalue()
+
+    def test_prompt_file_that_cannot_be_read(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(core, "STATE", Path(d) / "state"):
+            f = Path(d) / "要求.txt"
+            for data, code, say in (("中文".encode("big5"), 2, "UTF-8"), (None, 2, "讀不到"), ("\ufeff你好".encode(), 0, "")):
+                f.unlink(missing_ok=True)
+                if data is not None:
+                    f.write_bytes(data)
+                sent = []
+                rc, err = self.run_line(f"gemcue --prompt-file {f} --mode chat --model Neon --effort low", d, sent)
+                self.assertEqual((rc, say in err, "內部錯誤" in err), (code, True, False), err)
+                self.assertEqual([s["prompt"] for s in sent], [] if code else ["你好"])
 
     def test_every_send_example_is_accepted(self):
         import re
@@ -2313,15 +3086,55 @@ class NeedsUserPage(unittest.TestCase):
                     mock.patch.object(core, "_find_row", return_value=None), mock.patch.object(core, "_side", return_value=(side if side == "list" else None, None)):
                 with self.assertRaises(error) as e:
                     core._take_slot(ui, {"cwd": "/p"})
-            self.assertEqual("找不到了" in str(e.exception), error is errors.NotReady, side)
+            self.assertEqual(("找不到了" in str(e.exception), "展開" in str(e.exception)), (side == "list", box and side is None), side)
+
+    def side(self, shown, works=True, box=True):
+        ui, self.looks, self.pressed = self.ui(box=box), 0, 0
+        ui.by_id.side_effect = lambda i: mock.sentinel.toggle if i == "sidebar_toggle" else None
+
+        def see(_):
+            self.looks += 1
+            return ("LIST" if works and self.pressed % 2 or shown is not None and self.looks >= shown else None), None
+
+        def press(e, *a, **k):
+            self.assertEqual(e, mock.sentinel.toggle)
+            self.pressed += 1
+        ui.press.side_effect = press
+        with mock.patch.object(core, "_side", side_effect=see), mock.patch.object(core.time, "sleep"):
+            return core._show_side(ui), self.pressed
+
+    def test_collapsed_sidebar_is_opened(self):
+        self.assertEqual(self.side(1), (True, 0))
+        self.assertEqual(self.side(3), (True, 0))
+        self.assertEqual(self.side(None), (True, 1))
+        self.assertEqual(self.side(None, works=False), (False, 2))
+        self.assertEqual(self.side(None, box=False), (None, 0))
+
+    def test_account_without_any_chat_is_not_stopped(self):
+        for have, stopped in (({}, False), ({"slot-1": {}}, True)):
+            with mock.patch.object(core, "_show_side", return_value=False), mock.patch.object(core, "slots", return_value=have):
+                if stopped:
+                    with self.assertRaisesRegex(errors.NotReady, "展開側欄"):
+                        core._need_side(self.ui(box=True))
+                else:
+                    core._need_side(self.ui(box=True))
 
     def test_init_does_not_rebuild_chats_it_cannot_see(self):
         made = []
         with tempfile.TemporaryDirectory() as d, mock.patch.object(core, "STATE", Path(d)), mock.patch.object(core, "UI", lambda: self.ui()), mock.patch.object(core.files, "prepare"), \
                 mock.patch.object(core, "slots", return_value={"slot-1": {"stage": "/s", "chat": "c", "jobs": 0, "job": None}}), mock.patch.object(core, "_side", return_value=(None, None)), \
                 mock.patch.object(core, "_find_row", return_value=None), mock.patch.object(core, "_make_slots", side_effect=lambda *a, **k: made.append(1)), mock.patch.object(core, "_signed_in"), mock.patch.object(core, "_note_choice"):
-            with self.assertRaises(errors.NeedsUser):
-                core._init_once(1, lambda m: None, 10, False, None, set())
+            with self.assertRaises(errors.NeedsUser) as e:
+                core.init(1, lambda m: None, 10)
+        self.assertEqual((made, "gemcue init" in str(e.exception), "沒有送出" in str(e.exception)), ([], True, False))
+
+    def test_init_stops_when_the_sidebar_stays_closed(self):
+        made = []
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(core, "STATE", Path(d)), mock.patch.object(core, "UI", lambda: self.ui(box=True)), mock.patch.object(core.files, "prepare"), \
+                mock.patch.object(core, "slots", return_value={"slot-1": {"stage": "/s", "chat": "c", "jobs": 0, "job": None}}), mock.patch.object(core, "_side", return_value=(None, None)), mock.patch.object(core.time, "sleep"), \
+                mock.patch.object(core, "_find_row", return_value=None), mock.patch.object(core, "_make_slots", side_effect=lambda *a, **k: made.append(1)), mock.patch.object(core, "_signed_in"), mock.patch.object(core, "_note_choice"):
+            with self.assertRaisesRegex(errors.NotReady, "展開側欄"):
+                core.init(1, lambda m: None, 10)
         self.assertEqual(made, [])
 
     def test_sent_job_is_not_closed_on_such_a_page(self):
@@ -2605,6 +3418,12 @@ class Background(unittest.TestCase):
         self.assertEqual(Path(cli.__file__).read_text().count("card.open_settings()"), 1)
         for f in (Path(core.__file__).parent).glob("*.py"):
             src = f.read_text().replace(self.OPEN_ONLY, "").replace("openURL_(NSURL.URLWithString_(SETTINGS))", "")
+            if f.name == "upload.py":
+                self.assertEqual(src.count("UNIFIED_TOOL_PICKER_ATTACH"), 1)
+                src = src.replace("UNIFIED_TOOL_PICKER_ATTACH", "")
+            if f.name == "ax.py":
+                self.assertEqual(src.count('A.AXUIElementPerformAction(w, "AXRaise")'), 1)
+                src = src.replace('A.AXUIElementPerformAction(w, "AXRaise")', "")
             for bad in ("activateWithOptions", "activateIgnoringOtherApps", "AXRaise", "AXFrontmost", "CGEventPost",
                         "CGWarpMouse", "osascript", "pyautogui", '"open"', "openURL", "CHAT_INPUT_CONNECTED_FOLDER",
                         "webbrowser", "UNIFIED_TOOL_PICKER_ATTACH", "RESPONSE_ACTIONS_MORE"):
@@ -3038,6 +3857,12 @@ class FakeGemini:
         self.chk()
         return "TA"
 
+    def main(self):
+        return "MAIN"
+
+    def find(self, root, pred, limit=None):
+        return ["LIST"]
+
     def by_id(self, ident, root=None):
         self.chk()
         return "SEND" if ident == "send_button" and self.draft else None
@@ -3190,6 +4015,9 @@ class SweepGemini:
         self.where.append(w)
         if self.c == self.n:
             self.until = self.clk[0] + 120
+
+    def find(self, root, pred, limit=None):
+        return ["LIST"]
 
     def main(self):
         if self.locked:
@@ -3360,6 +4188,12 @@ class LockSweep(unittest.TestCase):
                     self.assertLessEqual(len(g.sent), 1, g.where[n - 1])
                     self.assertEqual(g.draft, "", g.where[n - 1])
                     self.assertIn((len(g.sent), rc), [(1, 0), (0, 1)])
+
+    def test_plain_text_job_asks_for_the_answer_only(self):
+        for blank in (True, False):
+            with self.subTest(blank=blank):
+                g, rc = self.trial(0, True, blank=blank)
+                self.assertEqual((rc, core.PLAIN in g.sent[0], core.REPORT in g.sent[0], "{" in g.sent[0]), (0, blank, not blank, False))
 
     def test_sweep_followup(self):
         total = self.trial(0, False, resume=True)[0].c
@@ -4401,6 +5235,10 @@ class Uninstaller(unittest.TestCase):
             self.assertEqual(r["left"], [str(state), str(work)])
             self.assertEqual(sorted(r["trash"]), sorted(map(str, (state / "stash", work / "slot-1", work / "slot-12"))))
             self.assertEqual(sorted(r["delete"]), sorted(map(str, (state / "config.json", state / "slots.json.123"))))
+            for put, ours in ((lambda c: (c / "gemcueab12cd").mkdir(parents=True), True), (lambda c: (c / "我的").mkdir(parents=True), False), (lambda c: c.write_text("使用者的檔案"), False)):
+                put(work / "chat")
+                self.assertEqual(str(work / "chat") in listed()["trash"], ours)
+                shutil.rmtree(work / "chat") if (work / "chat").is_dir() else (work / "chat").unlink()
 
     def test_list_of_own_data_is_complete(self):
         src = "".join(f.read_text(encoding="utf-8") for f in (Path(__file__).parents[1] / "src/gemcue").glob("*.py"))

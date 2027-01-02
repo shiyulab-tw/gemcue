@@ -163,8 +163,8 @@ def build():
     ap.add_argument("--folder", type=Path, help=T("附上資料夾（用任務模式）。沒給時是任務還是對話，照 --mode、專案的 .gemcue.toml、全機預設；都沒有就拒收",
                                                        "Attach a folder (uses Task mode). Without it, --mode, the project's .gemcue.toml or the machine default decides Task or Chat; if none does, the job is refused",
                                                   "フォルダを添付します（タスクモードを使用）。指定しない場合にタスクかチャットかは、--mode、プロジェクトの .gemcue.toml、このマシンの既定の順に決まり、どれもなければ受け付けません"))
-    ap.add_argument("--file", type=Path, action="append", default=[], help=T("可重複。文字檔貼進訊息；圖片、影音、PDF 用任務模式送。- 代表從管線讀", "Repeatable. Text files are pasted into the message; images, audio, video and PDF go through Task mode. - reads from a pipe",
-                                                                             "繰り返し指定できます。テキストファイルはメッセージに貼り付け、画像・音声・動画・PDF はタスクモードで送ります。- はパイプから読み取ります"))
+    ap.add_argument("--file", type=Path, action="append", default=[], help=T("可重複。文字檔貼進訊息；圖片、影音、PDF 走任務模式，圖片可加 --mode chat 在對話模式附加。- 代表從管線讀取", "Repeatable. Text files are pasted into the message; images, audio, video and PDF go through Task mode. Add --mode chat to attach images in Chat mode. - reads from a pipe",
+                                                                             "繰り返し指定できます。テキストファイルはメッセージに貼り付け、画像・音声・動画・PDF はタスクモードで送ります。画像は --mode chat を付けるとチャットモードで添付します。- はパイプから読み取ります"))
     ap.add_argument("--model", help=T("模型名稱的一部分，例如 neon。可以選的用 models 查", "Part of a model name, such as neon. See the choices with models", "モデル名の一部。例：neon。選べるものは models で確認できます"))
     ap.add_argument("--mode", choices=("task", "chat"), help=T("任務模式（task）或對話模式（chat）。純文字也能用任務模式。沒給就照專案的 .gemcue.toml、--for、全機預設；都沒有就拒收",
                                                          "Task or chat mode. Plain text can use Task mode too. Without it, the project's .gemcue.toml, --for and the machine default decide; if none does, the job is refused",
@@ -188,7 +188,12 @@ def build():
 def build_prompt(a):
     if a.prompt and a.prompt_file:
         raise UsageError(T("--prompt 與 --prompt-file 擇一", "Use either --prompt or --prompt-file, not both", "--prompt と --prompt-file はどちらか一方を指定してください"))
-    prompt = a.prompt_file.expanduser().read_text() if a.prompt_file else (a.prompt or "")
+    try:
+        prompt = a.prompt_file.expanduser().read_text(encoding="utf-8-sig") if a.prompt_file else (a.prompt or "")
+    except UnicodeDecodeError:
+        raise UsageError(T(f"無法讀取 {a.prompt_file}，提示詞檔案必須是 UTF-8 編碼的純文字", f"Cannot read {a.prompt_file}: prompt file must be UTF-8 plain text", f"{a.prompt_file} を読み込めません。プロンプトファイルは UTF-8 のプレーンテキストにしてください"))
+    except OSError as e:
+        raise UsageError(T(f"讀不到 {a.prompt_file}：{e.strerror}", f"Cannot read {a.prompt_file}: {e.strerror}", f"{a.prompt_file} を読めません：{e.strerror}"))
     if a.folder and a.file:
         raise UsageError(T("--file 與 --folder 擇一；已經有 --folder 就把檔案放進資料夾", "Use either --file or --folder; with --folder, put the files in the folder",
                            "--file と --folder はどちらか一方を指定してください。--folder を使う場合は、ファイルをフォルダに入れてください"))
@@ -842,7 +847,7 @@ def _skill_dirs(remove):
 
 
 STATE_ITEMS = ("backup", "blank", "changed", "jobs", "lock", "queue", "stash",
-               *(f"{n}.json" for n in ("asked_access", "chat_models", "choice", "config", "connect", "draft", "efforts", "misses", "models", "nochoice", "not_sent",
+               *(f"{n}.json" for n in ("asked_access", "chat_models", "choice", "config", "connect", "draft", "efforts", "misses", "models", "nochoice", "not_sent", "attached", "picker", "ring",
                                        "paused", "setup", "slots", "tiers", "titles", "tops")))
 
 
@@ -852,12 +857,13 @@ RECORDS = ("jobs", "backup", "changed", "blank")
 def cmd_owned(argv):
     from . import core, files
     trash, delete, kept, left = [], [], [], []
-    for d, own in ((core.STATE, rf"({'|'.join(map(re.escape, STATE_ITEMS))})(\.\d+)?"), (files.ROOT, r"slot-\d+")):
+    for d, own in ((core.STATE, rf"({'|'.join(map(re.escape, STATE_ITEMS))})(\.\d+)?"), (files.ROOT, rf"slot-\d+|{files.CHAT}")):
         if not d.is_dir():
             continue
         inside = [x for x in sorted(d.iterdir()) if x.name != ".DS_Store"]
         records = [x for x in inside if d == core.STATE and x.name in RECORDS and any(x.iterdir())]
-        mine = [x for x in inside if re.fullmatch(own, x.name) and x not in records]
+        mine = [x for x in inside if re.fullmatch(own, x.name) and x not in records
+                and not (d == files.ROOT and x.name == files.CHAT and (x.is_symlink() or not x.is_dir() or any(not re.fullmatch(r"gemcue[0-9a-f]{6}|\.DS_Store", y.name) for y in x.iterdir())))]
         if len(mine) == len(inside) and not d.is_symlink():
             copies = d != core.STATE or (d / "stash").is_dir() and any((d / "stash").iterdir())
             (trash if copies else delete).append(str(d))
@@ -1022,6 +1028,8 @@ def cmd_agents_md(argv):
 def execute(a, **kw):
     from . import core
     log = (lambda m: None) if a.quiet else (lambda m: print(f"[gemcue] {m}", file=sys.stderr, flush=True))
+    if kw.get("attachments"):
+        exit_on_signals()
     res, rc = core.run(timeout=a.timeout, queue=a.queue, lock_wait=a.lock_wait, apply=a.apply, job=a.job, log=log, **kw)
     save_output(a, res)
     show(res, a.output_format)
@@ -1089,7 +1097,7 @@ def main(argv=None):
             if s["folder"] and not a.file:
                 a.folder = Path(s["folder"])
         folder = folder_of(a)
-        extra = {} if s is None else {"model": s["model"], "effort": s["effort"], "blank": s["mode"] == "task" and not folder and not attached, "source": s["source"]}
+        extra = {} if s is None else {"model": s["model"], "effort": s["effort"], "blank": s["mode"] == "task" and not folder and not attached, "source": s["source"], "chat": s["mode"] == "chat"}
         sys.exit(execute(a, prompt=prompt, attachments=attached, folder=folder, **{"model": a.model, "effort": a.effort, **extra},
                          exclude=a.exclude, include_secrets=a.include_secrets, resume=a.resume, kind=a.kind,
                          given=tuple(n for n in ("model", "effort") if getattr(a, n))))

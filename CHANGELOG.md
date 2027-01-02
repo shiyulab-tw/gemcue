@@ -2,6 +2,24 @@
 
 All notable changes to gemcue are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.12]
+
+### Added
+
+- Images can be attached in Chat mode. Add `--mode chat` to send up to 10 PNG, JPEG, WebP, HEIC, GIF or BMP images in a regular chat, with your choice of thinking level and without using a reserved chat. Follow-ups with `-c` can attach more images. Attaching images brings Gemini's window to the top for about a second, and then your windows return to their previous order. Without `--mode chat`, images still use Task mode, which shows no window.
+
+### Changed
+
+- gemcue now switches the model and thinking level using Next Model and Previous Model in Gemini's menu bar. This no longer borrows the keyboard, and it works while Gemini's window is minimized. Previously, it opened the model menu, which borrowed the keyboard. If the window was minimized, it also had to wait until you were away and then show the window.
+
+### Fixed
+
+- gemcue now works when Gemini's sidebar is collapsed: it expands the sidebar automatically. Previously, it reported the reserved chats as missing, and running `gemcue init` created them all again.
+- Text-only jobs in Task mode now return only the answer. Previously, replies ended with a file list and job summary.
+- When a prompt file is not UTF-8, gemcue now says so instead of failing with an internal error.
+- If Gemini's input box has an unsent attachment, gemcue now waits until you send or remove it. Previously, it sent your attachment along with its own message.
+- gemcue now clicks Allow only when Gemini's prompt names gemcue's exact working folder and no others. Previously, it also accepted similarly named folders, such as `slot-1 copy`, or prompts listing additional folders.
+
 ## [0.1.11]
 
 ### Fixed

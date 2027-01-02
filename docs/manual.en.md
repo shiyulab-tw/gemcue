@@ -7,6 +7,7 @@
 ```bash
 gemcue -p "Point out the awkward sentences" --file copy.md
 gemcue -p "Any typos in this poster?" --file poster.png
+gemcue -p "Compare the colors of these two posters" --file poster-a.png --file poster-b.png --mode chat
 gemcue -p "Run a security review and save it as security.md" --folder ./project
 gemcue -p "Fix the typos on the login page" --folder ./project --for edit
 gemcue -p "Suggest 10 app names from brief.md; save them as names.md" --folder ./naming
@@ -14,16 +15,27 @@ gemcue -p "Suggest 10 app names from brief.md; save them as names.md" --folder .
 
 ## Runs in the background
 
-Gemini stays behind your other windows while a job runs. Keep working in other apps; just leave Gemini itself untouched until the job is done. Only `init` switches to Gemini: at setup, and later when you add, renew or recreate reserved chats. It can also do that by itself while you are away. If you are using Gemini when a job starts, the job waits in line and leaves your window alone. A job sent from the command line waits up to 15 minutes by default, or up to 12 hours while the screen is locked, and is not sent after that.
+Gemini stays in the background while jobs are sent and does not come to the front. As long as you do not interact with Gemini at the same time, you can keep using other apps. Switching the model or thinking level also happens in the background, even when the window is minimized; Gemini stays on that model and does not switch back. You will see Gemini's window only in these three cases:
 
-Two things borrow the keyboard for a moment. Keystrokes during that moment may be lost, and the arrow keys, Space and Return may trigger Gemini's menu:
+| When | What you see |
+|---|---|
+| Attaching images in Chat mode (`--mode chat` with images) | Gemini's window comes to the top for about a second, then goes back to where it was. A corner of the macOS file picker appears at the bottom right of the screen, and the picker closes after a few seconds. The app you are using stays active. The file picker opens in gemcue's folder; once the images are attached, it resets to the folder you last used in Gemini. If Gemini's window is minimized or hidden, gemcue waits until you have not used the keyboard or mouse for 20 seconds, temporarily shows the window, and returns it to its previous state when done |
+| Running `init` (at setup, or later to add, replace or recreate reserved chats) | Switches to Gemini's window. It can also be set to run automatically while the computer is idle |
+| Running `gemcue models` to list models, using the strongest or fastest model for the first time, or when Gemini has no direct way to switch models | The model menu opens. If Gemini's window is minimized or hidden, gemcue waits until you have not used the keyboard or mouse for 20 seconds, temporarily shows the window, and returns it to its previous state when done |
 
-- Switching the model or thinking level for a job. Gemini stays on that model afterwards. Usually nothing is borrowed when the current choice already matches. If Gemini's window is minimized or hidden, gemcue waits until you have not touched the keyboard or mouse for 20 seconds, shows the window for the switch, then puts it back. Running `gemcue models` to list the models borrows it too.
-- Saving images with `gemcue fetch`. This usually does not borrow the keyboard. If gemcue needs to open a Gemini menu, it takes about 0.4 seconds per image and starts only after you have stopped typing for 1 second.
+No other jobs show the window, including sending folders, images, audio, video and PDFs in Task mode. Images use Task mode by default; leave out `--mode chat` if you do not want to see the window.
+
+If you are using Gemini when a job starts, the job waits in line and leaves your window alone. A job sent from the command line waits up to 15 minutes by default, or up to 12 hours while the screen is locked, and is not sent after that.
+
+Three things borrow the keyboard for a moment. Keystrokes during that moment may be lost, and the arrow keys, Space and Return may trigger Gemini's menu:
+
+- Attaching images in Chat mode: waits for a 1-second pause in typing and takes about 0.4 seconds each time. This happens three times per job when the file picker is in column view.
+- Saving images with `gemcue fetch`: usually does not borrow the keyboard. If a Gemini menu has to be opened, it waits for a 1-second pause in typing and takes about 0.4 seconds per image.
+- Running `gemcue models`, using the strongest or fastest model for the first time, or when Gemini has no direct way to switch models: gemcue opens the model menu instead.
 
 Several agents can send jobs at the same time. Jobs take turns for a few seconds to send, check progress and collect; the rest runs in parallel.
 
-It works with the Gemini window behind other windows, minimized or hidden. Keep the Gemini window open and on the desktop you are using: if it is closed or on another desktop space, macOS accessibility cannot see it, so the tool stops and tells you.
+It works with the Gemini window behind other windows, minimized or hidden. Keep the Gemini window open and on the desktop you are using: if it is closed or on another desktop space, macOS accessibility cannot see it, so the tool stops and tells you. If Gemini's sidebar is collapsed, gemcue expands it first to read the chat list and leaves it open.
 
 ## Install
 
@@ -50,7 +62,7 @@ It is fine to stop halfway. Click the menu bar icon and press the main button on
 The uv method needs git; on a new Mac, run `xcode-select --install` first to get the Command Line Tools. Then run:
 
 ```bash
-uv tool install git+https://github.com/shiyulab-tw/gemcue@v0.1.11
+uv tool install git+https://github.com/shiyulab-tw/gemcue@v0.1.12
 ```
 
 After installing, run:
@@ -79,7 +91,7 @@ If you are away from the computer, use `gemcue init --when-idle` for step 2: onc
 
 ### Reserved chats
 
-The 3 chats created during setup handle jobs with folders, images, audio, video or PDFs. Each project gets its own, and takes more when it sends several jobs at once; a chat assigned to one project is never used by another. When you run out, `gemcue init --slots 5` brings the total to 5. Text-only jobs in Chat mode open a new chat every time and do not count.
+The 3 chats created during setup handle jobs with folders, images, audio, video or PDFs. Images sent with `--mode chat` use a regular chat instead and do not take up a reserved one. Each project gets its own, and takes more when it sends several jobs at once; a chat assigned to one project is never used by another. When you run out, `gemcue init --slots 5` brings the total to 5. Chat mode jobs open a new chat every time and do not count.
 
 ## Connect your agent
 
@@ -146,7 +158,8 @@ Telling your agent to send a job counts as your approval, so you are not prompte
 
 ## Limits
 
-- Folder, image, audio, video and PDF jobs use the reserved chats `init` created, 3 by default. Each project uses its own and never shares with another. Sending several jobs at once uses several chats, and further jobs wait in line while they are busy. Once every chat belongs to other projects, a new project cannot send until you add one, or run `gemcue release` in a project you no longer use. When a project's folder is deleted, its chats are released automatically. Text-only jobs in Chat mode have no such limit.
+- Folder, image, audio, video and PDF jobs use the reserved chats `init` created, 3 by default. Each project uses its own and never shares with another. Sending several jobs at once uses several chats, and further jobs wait in line while they are busy. Once every chat belongs to other projects, a new project cannot send until you add one, or run `gemcue release` in a project you no longer use. When a project's folder is deleted, its chats are released automatically. Chat mode jobs have no such limit.
+- Chat mode can attach only images: PNG, JPEG, WebP, HEIC, GIF and BMP, up to 10 at a time. Send other files in Task mode.
 - Your Gemini plan decides which models you can pick. Free accounts cannot pick; Gemini decides. The defaults still have to be set once: the installer version saves them during setup, or shows **Use Suggested Settings** if it could not; with uv, run `gemcue config default`. Locked models open an upgrade page when clicked, so the tool only clicks models it knows work. Right after installation, only the currently selected model is known to work, so `--for` does not switch models yet; select the model in Gemini and run `gemcue models` once, or run `gemcue models --unlock "<name>"` with the exact name `gemcue models` shows, and gemcue will switch models by job type from then on.
 - The reserved chats are reused, so earlier work can influence later results. Run `gemcue init --renew` to replace them all. The old chats stay in Gemini's sidebar; delete them if you like.
 - Reply collection borrows the clipboard briefly, then restores it. Clipboard managers may keep Gemini's reply.
