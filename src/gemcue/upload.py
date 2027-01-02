@@ -6,7 +6,7 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from . import core, files
-from .ax import BUNDLE, keep_below, mouse_busy, typing_seconds
+from .ax import BUNDLE, keep_below, lift, mouse_busy, typing_seconds
 from .errors import Busy, DeskError, NeedWindow, T, UsageError
 
 CALM = 1
@@ -180,6 +180,7 @@ def _open(ui, ours):
         _calm(ui)
         if ui.active():
             raise Busy(T("使用者正在用 Gemini，沒有動它", "The user is using Gemini; left it alone", "ユーザーが Gemini を使用中のため、操作していません"))
+        lift(ui)
         ours[:] = [True]
         ui.press(button, what, quick=True)
         try:

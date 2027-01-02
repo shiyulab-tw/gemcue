@@ -516,6 +516,13 @@ def keep_below(A):
         back()
 
 
+def lift(ui):
+    with suppress(Exception):
+        if _above():
+            ui.A.AXUIElementPerformAction(ui.main(), "AXRaise")
+            time.sleep(0.15)
+
+
 @contextmanager
 def short_wait(A, e):
     short = getattr(A, "AXUIElementSetMessagingTimeout", None)

@@ -2,6 +2,12 @@
 
 All notable changes to gemcue are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.13]
+
+### Fixed
+
+- Attaching images in Chat mode now works when Gemini's window is on a second display and fully covered by other windows. Previously, the file picker failed to open, and the job returned an error without sending anything.
+
 ## [0.1.12]
 
 ### Added

@@ -25,6 +25,8 @@ from gemcue.ax import UI
 from gemcue.markdown import from_html
 from gemcue.errors import Busy, DeskError, NotReady, NotRunning, Stuck, Unavailable, UsageError
 
+MAC_FILES = Path(__file__).resolve().parents[1] / "packaging/macos"
+mac_files = unittest.skipUnless(MAC_FILES.is_dir(), "Mac 的安裝檔與介紹頁不在這個倉庫")
 _STATE = tempfile.TemporaryDirectory()
 core.STATE = Path(_STATE.name)
 errors.CONFIG = Path("/nonexistent/config.json")
@@ -1947,6 +1949,8 @@ class ChatFiles(unittest.TestCase):
         ui.on = {"檔案": lambda e: ui.root.kids.append(panel)}
         typed = iter([0.1, 0.5, 5.0])
         grab = mock.Mock(popups=lambda: [1] if ui.did else [], menu=lambda: (menu, [E("AXMenuItem", "", "雲端硬碟"), item]))
+        p = mock.patch.object(core.upload, "lift", lambda ui: None)
+        p.start(), self.addCleanup(p.stop)
         with mock.patch("gemcue.fetch.Grab", return_value=grab), mock.patch.object(core.upload, "typing_seconds", lambda: next(typed)), mock.patch.object(core.upload, "mouse_busy", return_value=False):
             self.assertIs(core.upload._open(ui, [False]), panel)
         self.assertEqual(ui.did, ["附加", "檔案"])
@@ -2069,6 +2073,19 @@ class ChatFiles(unittest.TestCase):
         with mock.patch.object(core.upload, "_panel", gone):
             core.upload._close(ui)
         self.assertEqual((ui.root.kids, ui.did.count("CancelButton")), ([main], 1))
+
+    def test_covered_window_is_lifted_before_the_menu(self):
+        for above, raised in (([(7, 1, (0, 0, 9, 9))], 1), ([], 0), (OSError("量不到"), 0)):
+            ui = mock.Mock()
+            with mock.patch.object(ax, "_above", side_effect=[above]), mock.patch.object(ax.time, "sleep"):
+                ax.lift(ui)
+            self.assertEqual([c.args[1] for c in ui.A.AXUIElementPerformAction.call_args_list], ["AXRaise"] * raised)
+        order, grab = [], mock.Mock(popups=lambda: [])
+        ui = self.box()
+        ui.button, ui.press = lambda names: "附加鈕", lambda *a, **k: order.append("按")
+        with mock.patch("gemcue.fetch.Grab", return_value=grab), mock.patch.object(core.upload, "_calm"), mock.patch.object(core.upload, "lift", lambda ui: order.append("提")), self.assertRaises(DeskError):
+            core.upload._open(ui, [False])
+        self.assertEqual(order, ["提", "按"] * 3)
 
     def test_picker_goes_to_the_rightmost_screen(self):
         rect = lambda x, y, w, h: mock.Mock(origin=mock.Mock(x=x, y=y), size=mock.Mock(width=w, height=h))
@@ -2854,8 +2871,8 @@ class SlowInput(unittest.TestCase):
 class ReadmeExamples(unittest.TestCase):
     def test_install_command_is_pinned_to_this_version(self):
         from gemcue import __version__
-        root, want = Path(__file__).parent.parent, f"git+https://github.com/shiyulab-tw/gemcue@v{__version__}"
-        for f in ("docs/manual.md", "docs/manual.en.md", "docs/manual.ja.md", "site/index.html", "site/en/index.html", "site/ja/index.html"):
+        root, want = Path(__file__).parent.parent, f"git+https://github.com/shiyulab-tw/{'gemcue' if MAC_FILES.is_dir() else 'gemcue-windows'}@v{__version__}"
+        for f in ("docs/manual.md", "docs/manual.en.md", "docs/manual.ja.md", *(("site/index.html", "site/en/index.html", "site/ja/index.html") if MAC_FILES.is_dir() else ())):
             text = (root / f).read_text(encoding="utf-8")
             self.assertGreaterEqual(text.count(want), 1, f)
             self.assertEqual(text.count("git+https://github.com/shiyulab-tw/gemcue"), text.count(want), f)
@@ -2893,7 +2910,7 @@ class ReadmeExamples(unittest.TestCase):
         for f in ("docs/manual.md", "docs/manual.en.md", "docs/manual.ja.md"):
             text = (self.ROOT / f).read_text(encoding="utf-8")
             lines = re.findall(r"^gemcue -p .*$", text, re.M)
-            self.assertGreaterEqual(len(lines), 5, f)
+            self.assertGreaterEqual(len(lines), 5 if MAC_FILES.is_dir() else 4, f)
             setup = re.findall(r"^gemcue config default .*$", text, re.M)
             self.assertEqual(len(setup), 1, f"{f} 要寫怎麼設預設")
             with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as state, mock.patch.object(core, "STATE", Path(state)):
@@ -3424,6 +3441,10 @@ class Background(unittest.TestCase):
             if f.name == "ax.py":
                 self.assertEqual(src.count('A.AXUIElementPerformAction(w, "AXRaise")'), 1)
                 src = src.replace('A.AXUIElementPerformAction(w, "AXRaise")', "")
+                lifted = 'A.AXUIElementPerformAction(ui.main(), "AXRaise")'
+                self.assertEqual((src.count(lifted), inspect.getsource(ax.lift).count(lifted)), (1, 1))
+                self.assertEqual([g.name for g in sorted(f.parent.glob("*.py")) if re.search(r"(?<!def )\blift\(", g.read_text(encoding="utf-8"))], ["upload.py"])
+                src = src.replace(lifted, "")
             for bad in ("activateWithOptions", "activateIgnoringOtherApps", "AXRaise", "AXFrontmost", "CGEventPost",
                         "CGWarpMouse", "osascript", "pyautogui", '"open"', "openURL", "CHAT_INPUT_CONNECTED_FOLDER",
                         "webbrowser", "UNIFIED_TOOL_PICKER_ATTACH", "RESPONSE_ACTIONS_MORE"):
@@ -5139,6 +5160,7 @@ class InterruptedRightAfterSend(unittest.TestCase):
                     self.assertEqual(core._user_took(None, core.slots()["s"]), took, (unsure, last))
 
 
+@mac_files
 class Site(unittest.TestCase):
     def test_pages_match_their_source(self):
         r = subprocess.run([sys.executable, str(Path(__file__).parents[1] / "site/build.py"), "--check"], capture_output=True, text=True)
@@ -5150,6 +5172,7 @@ if __name__ == "__main__":
 
 
 class Installer(unittest.TestCase):
+    @mac_files
     def test_installer_argument_reaches_the_menu(self):
         mac = Path(__file__).parents[1] / "packaging/macos"
         arg = re.search(r'open -n "\$APP" --args (\S+?);', (mac / "scripts/postinstall").read_text()).group(1)
@@ -5160,6 +5183,7 @@ class Installer(unittest.TestCase):
         self.assertIn(f'CommandLine.arguments.contains("{arg}")', (mac / "menu/main.swift").read_text())
 
 
+@mac_files
 class Uninstaller(unittest.TestCase):
     def remove(self, link=None, app=True, running=""):
         d = tempfile.TemporaryDirectory()
@@ -5304,6 +5328,7 @@ class Reviewed(unittest.TestCase):
         self.assertEqual(got["folder"], str(p / "docs"))
         self.assertIn(str(p / "docs"), got["source"])
 
+    @mac_files
     def test_root_reads_nothing_the_user_can_change(self):
         s, sh, build = ((self.MAC / f).read_text(encoding="utf-8") for f in ("uninstaller/main.swift", "uninstaller/remove.sh", "build.sh"))
         self.assertIn('["/bin/sh", "-c", removeScript,', s)
@@ -5329,6 +5354,7 @@ class Reviewed(unittest.TestCase):
 
 
 class AfterReinstall(unittest.TestCase):
+    @mac_files
     def test_old_records_do_not_count_as_set_up(self):
         from gemcue import status
         with tempfile.TemporaryDirectory() as d, mock.patch.object(core, "STATE", Path(d)), mock.patch.object(ax, "trusted", return_value=True), \
@@ -5581,6 +5607,7 @@ class ConnectAgents(unittest.TestCase):
                 r = self.run_it(*a)
                 self.assertEqual((r["codex"], self.toml.read_text(), "codex_error" in r), (None, text, "toml" in text))
 
+    @mac_files
     def test_installer_says_what_it_adds(self):
         mac = Path(__file__).parents[1] / "packaging/macos"
         self.assertIn('<welcome file="welcome.html"', (mac / "build.sh").read_text())
@@ -5616,6 +5643,7 @@ class NothingToChoose(unittest.TestCase):
                 self.assertFalse(core.no_choice())
 
 
+@mac_files
 class AppIcon(unittest.TestCase):
     def test_icons_fill_the_whole_square(self):
         icon = Path(__file__).parents[1] / "packaging/macos/icon"
